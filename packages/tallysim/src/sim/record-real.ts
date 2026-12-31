@@ -42,21 +42,21 @@ import {
 } from 'taleus-core'
 import draft1Schema from 'taleus-core/schema-text/draft1'
 import portfolioSchema from 'taleus-core/schema-text/portfolio'
-import { DEFAULT_CONSENSUS_METHOD, defaultHooks, joiningNonce, runStep, type Logger, type Plan, type StepPorts, type UniQuery } from 'tallynet'
+import { DEFAULT_CONSENSUS_METHOD, amountsSet, defaultHooks, joiningNonce, runStep, type LiftTerms, type Logger, type Plan, type StepPorts, type UniQuery } from 'tallynet'
 import { SeededRandom } from 'tallynet/testing'
 import type { BalanceState } from '../capacity.js'
 import type { Network, Tally } from '../model.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName } from './naming.js'
-import type { LiftStep, RecordParty, RecordPopulation, RecordSetup, Recorded, SearchSpec, SearchStep } from './record-entity.js'
+import { RECORD_UNIT, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 
-/** A lift's terms on one tally, as `taleus-core` writes them: units in the tally's own unit. */
-type Terms = { units: number; denom: string; divisor: number }
+/** A lift's terms on one tally: TallyNet's standard terms, units in the tally's own unit. */
+type Terms = LiftTerms
 type AgentSigner = ReturnType<SearchParty['agentOn']>
 
-const DENOMINATION = 'CHIP'
-const DIVISOR = 1
+const DENOMINATION = RECORD_UNIT.denom
+const DIVISOR = RECORD_UNIT.divisor
 /** The day every tally dates its rows: the sim's clock runs in ms from 0, and no lift outlives a day. */
 const TODAY = '2026-03-02'
 const NOW_ISO = `${TODAY}T12:00:00.000Z`
@@ -363,7 +363,7 @@ function finiteUnits(limit: number): number {
 
 /** The routes complete for a lift: every party on them set the amount on its incoming tally. */
 function complete(routes: readonly Plan<Terms, null>[]): Plan<unknown, unknown>[] {
-	return routes.filter((route) => route.path.every((link) => (link.intents.L?.units ?? 0) > 0))
+	return routes.filter((route) => amountsSet(route))
 }
 
 /** How many rows of the lift (its core and its facts) the tally holds: a delivery that adds none is not carried. */

@@ -6,9 +6,12 @@
  * time on a fresh `SettlementNode` ({@link runStep}). Between steps a party keeps only its settlement
  * store and its random stream; nothing of a search or a lift lives in its memory.
  *
- * Terms are the message medium's capacity terms (`terms.ts`), so a route is found here exactly where the
- * capacity hooks allow one there. The payee answers for itself (a search reaches it), and the amount a route
- * moves rides on every link's terms, so the hold sets aside what its own tally's link names.
+ * Terms are TallyNet's standard lift terms (`tallynet/terms`), as the real entity's are: an amount on each tally in
+ * its unit (every tally here in {@link RECORD_UNIT}), offered on the way out where the partner has room
+ * (`offerOut`) and set on the way back from each party's own charges (`amountsOnReturn`). A party's room to take
+ * value in on a tally is the sim's directed capacity toward it, read as MyCHIPs trading variables (`standingOf`):
+ * so a route is found here exactly where the message medium's capacity hooks find one. The payee answers for
+ * itself (a search reaches it), and the hold sets aside what its own tally's link names.
  */
 import { decode } from '@ipld/dag-cbor'
 import {
@@ -33,19 +36,27 @@ import {
 	type SearchPorts,
 	type TrxParticipantResource,
 	type UniQuery,
+	amountsOnReturn,
+	amountsSet,
+	defaultHooks,
+	intakeAt,
 	joiningNonce,
+	offerOut,
 	runStep,
+	type Charges,
+	type LiftTerms,
+	type Standing,
 	type StepPorts,
 	type StepResult,
 } from 'tallynet'
 import { MemorySettlementStore, SeededRandom } from 'tallynet/testing'
-import { applyLiftToBalance, capFoilToStock, capStockToFoil, type BalanceState } from '../capacity.js'
+import { applyLiftToBalance, type BalanceState } from '../capacity.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName, linkIdForTally } from './naming.js'
-import type { LiftStep, RecordParty, RecordPopulation, RecordSetup, Recorded, SearchSpec, SearchStep } from './record-entity.js'
+import { RECORD_UNIT, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
 import { decodeDelivery, encodeDelivery } from './settlement-transport.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
-import { finiteCap, makeCapacityHooks, type LiftTerms } from './terms.js'
+import { finiteCap } from './terms.js'
 
 type Route = Plan<LiftTerms, unknown>
 type Query = RouteQuery<LiftTerms, unknown>
@@ -105,12 +116,23 @@ class FastTallyRecord {
 		return { balance: this.state.balance, stockCreditLimit: this.state.stockCreditLimit, foilCreditLimit: this.state.foilCreditLimit }
 	}
 
-	/** Directed capacity for value flowing from `entity` to its partner here. */
-	capacityFrom(entity: number): { capFwd: number; capBack: number } {
+	/**
+	 * `entity`'s standing here as MyCHIPs trading variables: it takes value in up to the credit it grants its partner
+	 * (its target and bound both, so free of reward), from its own side of the balance (positive: its partner owes
+	 * it). What that lets it take in is exactly the sim's directed capacity toward it. An unlimited grant reads as
+	 * room without limit, whatever the balance.
+	 */
+	standingOf(entity: number): Standing {
 		const fromStock = entity === this.stock
-		const stockToFoil = finiteCap(capStockToFoil(this.state))
-		const foilToStock = finiteCap(capFoilToStock(this.state))
-		return fromStock ? { capFwd: stockToFoil, capBack: foilToStock } : { capFwd: foilToStock, capBack: stockToFoil }
+		const grant = fromStock ? this.state.stockCreditLimit : this.state.foilCreditLimit
+		if (!Number.isFinite(grant)) return { target: finiteCap(grant), bound: finiteCap(grant), reward: 0, balance: 0 }
+		return { target: grant, bound: grant, reward: 0, balance: fromStock ? this.state.balance : -this.state.balance }
+	}
+
+	/** What `entity` can take in here through lifts: its room as receiver. */
+	roomOf(entity: number): number {
+		const { free, rewarded } = intakeAt(this.standingOf(entity))
+		return free + rewarded
 	}
 
 	queryBy(asker: number, sessionCode: string): Query | undefined {
@@ -216,21 +238,21 @@ class FastRecordParty implements RecordParty {
 		this.memberKey = simMemberKey(this.secret)
 		this.random = new SeededRandom(seedOf(simSecret(setup.identitySeed, `${this.name}:random`)))
 		this.log = (message, ...args) => setup.log(`entity ${this.name}: ${message}`, ...args)
-		this.hooks = searchHooks(acceptsRuleSetOf(ruleSets.acceptance, setup.log, this.name))
+		this.hooks = { ...defaultHooks<LiftTerms, unknown>(), acceptsQuery: acceptsRuleSetOf(ruleSets.acceptance, setup.log, this.name) }
 	}
 
 	async startSearch(spec: SearchSpec): Promise<SearchStep & { query: UniQuery<unknown> }> {
 		const query: UniQuery<LiftTerms> = {
 			target: { address: { key: spec.target } },
 			sessionCode: spec.sessionCode,
-			intents: { [LIFT_CODE]: { capFwd: 0, capBack: 0, amount: spec.amount } },
+			intents: { [LIFT_CODE]: { ...RECORD_UNIT, units: spec.amount } },
 			maxDepth: spec.maxDepth,
 			method: DEFAULT_CONSENSUS_METHOD,
 			ruleSet: spec.ruleSet,
 			ruleSetValues: spec.ruleSetValues,
 			ttlMs: spec.ttlMs,
 		}
-		const step = await considerQuery(this.searchPorts(), { query, plan: { path: [], members: [] } })
+		const step = await considerQuery(this.searchPorts(spec.sessionCode), { query, plan: { path: [], members: [] } })
 		if (!step.taken) return { ...NO_STEP, query }
 		return { recorded: this.recordOnward(step.onward), routes: step.answer, query }
 	}
@@ -238,7 +260,7 @@ class FastRecordParty implements RecordParty {
 	async takeQuery(tally: number, sessionCode: string): Promise<SearchStep> {
 		const record = this.records[tally].queryBy(this.partnerOn(tally), sessionCode)
 		if (record === undefined) return NO_STEP
-		const step = await considerQuery(this.searchPorts(), record, linkIdForTally(tally))
+		const step = await considerQuery(this.searchPorts(sessionCode), record, linkIdForTally(tally))
 		if (!step.taken) return NO_STEP
 		return { recorded: [...this.recordAnswer(tally, sessionCode, step.answer), ...this.recordOnward(step.onward)], routes: [] }
 	}
@@ -248,9 +270,9 @@ class FastRecordParty implements RecordParty {
 		if (onward === undefined) return NO_STEP
 		const inbound = this.inboundOf(onward)
 		const answers = this.records[tally].answersBy(this.partnerOn(tally), sessionCode)
-		const step = await considerAnswer(this.searchPorts(), onward, answers, inbound === undefined ? undefined : linkIdForTally(inbound))
+		const step = await considerAnswer(this.searchPorts(sessionCode), onward, answers, inbound === undefined ? undefined : linkIdForTally(inbound))
 		if (!step.taken) return NO_STEP
-		if (inbound === undefined) return { recorded: [], routes: step.answer }
+		if (inbound === undefined) return { recorded: [], routes: step.answer.filter((route) => amountsSet(route)) }
 		return { recorded: this.recordAnswer(inbound, sessionCode, step.answer), routes: [] }
 	}
 
@@ -280,24 +302,37 @@ class FastRecordParty implements RecordParty {
 		return outcome
 	}
 
-	private searchPorts(): SearchPorts<LiftTerms, unknown> {
-		return { hooks: this.hooks, hasher: nobleHasher, findAddress: this.findAddress(), now: this.setup.now, ownKeys: [this.memberKey] }
+	/** The search's ports for one step in search `sessionCode`: on the way back, amounts set from this party's own charges. */
+	private searchPorts(sessionCode: string): SearchPorts<LiftTerms, unknown> {
+		const amounts = amountsOnReturn<unknown>(this.charges(sessionCode))
+		const hooks: DiscoveryHooks<LiftTerms, unknown> = {
+			...this.hooks,
+			annotateReturn: (ctx) => amounts({ plan: ctx.plan, ...(ctx.inboundNonce === undefined ? {} : { inboundNonce: ctx.inboundNonce }) }),
+		}
+		return { hooks, hasher: nobleHasher, findAddress: this.findAddress(), now: this.setup.now, ownKeys: [this.memberKey] }
 	}
 
-	/** This party in a search: itself (the payee votes), whether it is the target, and each of its tallies with its capacity. */
+	/** What this party takes in and charges on each of its tallies, by the tally's nonce in the search: no fees. */
+	private charges(sessionCode: string): Charges {
+		const nonces = this.own.map((tally) => [makeNonce(sessionCode, linkIdForTally(tally)), tally] as const)
+		return {
+			intake: new Map(nonces.map(([nonce, tally]) => [nonce, intakeAt(this.records[tally].standingOf(this.entity))])),
+			clutch: new Map(nonces.map(([nonce]) => [nonce, 0])),
+		}
+	}
+
+	/** This party in a search: itself (the payee votes), whether it is the target, and each tally its partner has room on. */
 	private findAddress(): FindAddressFunc<LiftTerms, unknown> {
 		return (query) => {
 			const isTarget = query.target.address.key === this.memberKey
 			const types = isTarget ? [MemberTypes.participant, MemberTypes.voter] : [MemberTypes.participant]
-			return Promise.resolve({
-				self: { member: { types, address: { key: this.memberKey } } },
-				selfIsMatch: isTarget,
-				peerMatch: [],
-				candidates: this.own.map((tally) => ({
-					id: linkIdForTally(tally),
-					intents: { [LIFT_CODE]: { ...this.records[tally].capacityFrom(this.entity), amount: 0 } },
-				})),
+			const landing = query.intents[LIFT_CODE]
+			const candidates = this.own.flatMap((tally) => {
+				const record = this.records[tally]
+				const terms = landing && offerOut(RECORD_UNIT, landing, RECORD_UNIT, record.roomOf(this.partnerOn(tally)))
+				return terms ? [{ id: linkIdForTally(tally), intents: { [LIFT_CODE]: terms } }] : []
 			})
+			return Promise.resolve({ self: { member: { types, address: { key: this.memberKey } } }, selfIsMatch: isTarget, peerMatch: [], candidates })
 		}
 	}
 
@@ -391,26 +426,10 @@ class FastRecordParty implements RecordParty {
 	}
 }
 
-/**
- * The capacity hooks, gated by the rule-set acceptance policy, with the query's amount stamped onto every link
- * a party offers: the value port reads what a lift moves on a tally from that tally's link.
- */
-function searchHooks(acceptsQuery: (query: UniQuery<LiftTerms>) => boolean): DiscoveryHooks<LiftTerms, unknown> {
-	const base = makeCapacityHooks()
-	return {
-		...base,
-		acceptsQuery,
-		negotiateIntent: (ctx) => {
-			const terms = base.negotiateIntent(ctx)
-			return terms === undefined ? undefined : { ...terms, amount: ctx.query.intents[ctx.code].amount }
-		},
-	}
-}
-
-/** The amount a route moves on a link, from its `L` terms; a link without one is malformed. */
+/** The units a route moves on a link, from its `L` terms; a link without them is malformed. */
 function amountOf(intents: Readonly<Record<string, unknown>>): number {
 	const terms = intents[LIFT_CODE]
-	const amount = typeof terms === 'object' && terms !== null && 'amount' in terms ? terms.amount : undefined
+	const amount = typeof terms === 'object' && terms !== null && 'units' in terms ? terms.units : undefined
 	if (typeof amount !== 'number' || !Number.isInteger(amount) || amount <= 0) {
 		throw new Error(`a lift's route names no amount for this tally: ${JSON.stringify(intents)}`)
 	}

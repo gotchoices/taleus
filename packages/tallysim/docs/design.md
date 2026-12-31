@@ -2064,10 +2064,17 @@ records arrived in. A party acts under one static member key, so the host takes 
 **The fast entity on records** (`sim/record-fast.ts`) keeps one plain shared record per tally: its balance and
 credit limits, the route queries and answers, each lift's core and facts (DAG-CBOR, a fact once by its
 signature), and the value set aside with its outcome. Everything is stored encoded and decoded on reading, so no
-object reference passes between parties. Its search terms are the message medium's capacity terms
-(`terms.ts`), so a hop is offered exactly where the capacity hooks offer it there; the query's amount is stamped on
-every link a party offers, and the value port sets aside on a tally what its own link names. Between steps a
-party keeps its `MemorySettlementStore` and its random stream, nothing else.
+object reference passes between parties. Its search terms are TallyNet's standard lift terms (`tallynet/terms`),
+as the real entity's are, so the two price and check a route alike: every tally counts in one unit
+(`RECORD_UNIT`, the simulator's networks having none of their own); on the way out a party offers a tally where its
+partner has room for the landing amount (`offerOut`); on the way back each party sets what it takes in from its own
+charges (`amountsOnReturn`), and the searcher keeps only routes with every amount set (`amountsSet`). A party's room
+on a tally is read as MyCHIPs trading variables (`standingOf`): target and bound both the credit it grants its
+partner, its own side of the balance, no reward and no clutch — so `intakeAt` gives exactly the sim's directed
+capacity toward it, and a route is found here exactly where the message medium's capacity hooks find one. The value
+port sets aside on a tally the units its own link names. Between steps a party keeps its `MemorySettlementStore` and
+its random stream, nothing else. The scenario has no fee or unit knobs yet: every fast party charges nothing and
+every tally counts in `RECORD_UNIT`.
 
 **The real entity on records** (`sim/record-real.ts`, node-only) forms every
 tally as Taleus does, between the two parties' own engines (`openTaleus`) over `taleus-core`'s in-memory strand

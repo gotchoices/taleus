@@ -10,10 +10,16 @@
  * `taleus-core`'s lift code on real-schema tallies (`record-real.ts`). Terms are each entity's own, so the host
  * sees plans and queries as opaque values it hands back to the party that made them.
  */
-import type { Logger, Plan, TraceSink, UniQuery } from 'tallynet'
+import type { Logger, Plan, TraceSink, UniQuery, Unit } from 'tallynet'
 import type { BalanceState } from '../capacity.js'
 import type { Network } from '../model.js'
 import type { TallyVerdict } from './settlement-host.js'
+
+/**
+ * The unit every tally of a run counts in on the record medium: the simulator's networks carry amounts without units,
+ * so both entities give each tally this one.
+ */
+export const RECORD_UNIT: Unit = { denom: 'CHIP', divisor: 1 }
 
 /** A record a step made on one of the party's tallies: it arrives at the partner there. */
 export interface Recorded {
