@@ -32,7 +32,8 @@
 #
 # SCOPE. Experiments are enumerated the same self-maintaining way as Layer 1: glob `experiments/*/manifest.json`
 # and cover those with `"byteStable": true`. That is:
-#   - COVERED: route-existence, found-vs-oracle, commit-vs-found, late-commit-rate, settlement-smoke — each
+#   - COVERED: route-existence, found-vs-oracle, commit-vs-found, late-commit-rate, settlement-smoke,
+#     voter-set-acceptance, voter-set-policy — each
 #     experiment's in-band specs only. A spec declared `outOfBand` in its manifest is never touched here.
 #   - NOT covered, by design (no manifest): entity-scale — its out/run.log is wall-clock TIMING, not byte-stable, so
 #     byte-diffing it would always fail.

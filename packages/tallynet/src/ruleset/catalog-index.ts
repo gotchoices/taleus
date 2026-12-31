@@ -60,6 +60,17 @@ export interface CatalogEntryMeta {
 export const INDEX_START = '<!-- catalog-index:start -->'
 export const INDEX_END = '<!-- catalog-index:end -->'
 
+/**
+ * Collapse CRLF to LF so the "byte-identical output" guarantee holds across platforms. A README read
+ * off a Windows checkout (git `autocrlf`) carries CRLF, while everything this module renders is LF;
+ * line endings are not catalog content, so a currency check must compare modulo EOL — callers run the
+ * on-disk README through this before comparing it to generated output. (Spliced output is already LF;
+ * see {@link spliceIndex}.)
+ */
+export function normalizeEol(text: string): string {
+	return text.replace(/\r\n/g, '\n')
+}
+
 const STATUS_ORDER: readonly CatalogStatus[] = ['shortlist', 'explored', 'unexplored']
 const EVIDENCE_VALUES: readonly EvidenceStrength[] = ['complete', 'bounded', 'simulation', 'argued']
 
@@ -296,6 +307,11 @@ export function renderIndexTable(entries: CatalogEntryMeta[]): string {
  * Replace the region from {@link INDEX_START} to {@link INDEX_END} (inclusive) with `tableBlock`.
  * When the markers are absent (a first run on a README that has none), append the block at the end.
  * Idempotent once the markers exist: splicing the same block again yields byte-identical text.
+ *
+ * The result is always LF-normalized, so the output EOLs are canonical rather than inherited from
+ * whatever line endings `readmeText` carried on this platform (a CRLF checkout would otherwise splice
+ * an LF table into CRLF prose, producing a mixed file that the currency check reads as stale). The
+ * on-disk README the caller compares against must be run through {@link normalizeEol} to match.
  */
 export function spliceIndex(readmeText: string, tableBlock: string): string {
 	const start = readmeText.indexOf(INDEX_START)
@@ -303,11 +319,11 @@ export function spliceIndex(readmeText: string, tableBlock: string): string {
 	if (start !== -1 && end !== -1 && end > start) {
 		const before = readmeText.slice(0, start)
 		const after = readmeText.slice(end + INDEX_END.length)
-		return `${before}${tableBlock}${after}`
+		return normalizeEol(`${before}${tableBlock}${after}`)
 	}
 	if (start !== -1 || end !== -1) {
 		throw new Error('catalog index: README has only one of the two index markers; cannot splice safely')
 	}
 	const base = readmeText.endsWith('\n') ? readmeText : `${readmeText}\n`
-	return `${base}\n${tableBlock}\n`
+	return normalizeEol(`${base}\n${tableBlock}\n`)
 }

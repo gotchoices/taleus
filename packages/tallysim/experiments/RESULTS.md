@@ -11,6 +11,76 @@ regenerated. Each entry: date, commit, experiment and spec, scale, headline numb
 
 The detailed reading of each experiment stays in its README § Finding and tallysim `docs/design.md`.
 
+## 2026-12-19 — voter-set acceptance re-run, `nomination-backed` reading added (ticket `13.991.3-tallynet-nominator-liability-acceptance`)
+
+- Commit: `d395a0e2` (in-band; regenerated output pinned in `voter-set-acceptance/out/*.{jsonl,csv}` + the
+  combined `voter-set-acceptance/voter-set-acceptance.jsonl`, superseding the 2026-12-18 run below). Recover the
+  earlier four-reading run's files with `git show 3e500c80:<path>`.
+- What: adds a fifth trust reading, **`nomination-backed`** (the nominator-liability reading, parent question
+  5), to the acceptance engine and all seven committed specs, then regenerates the sweep. Under it a party
+  accepts any voter the route's **proposer** bonds for (the proposer's own tally partners), so acceptance turns
+  on the proposer's degree, not on every party's neighbourhood — no hubs, no route-length cliff. The four
+  earlier readings' records are byte-identical to the 2026-12-18 run (stripping the new lines reproduces the old
+  22,032-record artifact exactly).
+- Scale: **23,256 records** across the same 102 `(cell × seed)` runs (228 per cell × seed = the original 216 +
+  12 for `nomination-backed`, which has no fraction ladder); same 6,445 of 10,200 drawn payments routed (63 %).
+- Headline (routed-weighted mean `shareAcceptable`, whole sweep): `nomination-backed` `3-of-4`/split **0.74**
+  overall and still **0.67** at six parties, where `partners-of-partners` has already fallen to 0; it is the one
+  hub-free reading with no length cliff and the **lowest voter concentration of any reading** (top-voter share
+  0.09–0.17 vs the hub tier's 1.00). Payee-vs-payer proposer differ by ≤ 0.004 in aggregate.
+- Full tables (Table 5 onward, the L=4–6 comparison, concentration, endpoint mirror) and the plain-language
+  finding: `voter-set-acceptance/README.md` § *Finding*; indexed for the formal model in tallynet
+  `formal/findings/runs.md`. What it suggests for lift-model C7 is a reading for the developer, carried in the
+  ticket's review handoff.
+
+## 2026-12-19 — voter-set policy trade-off (ticket `13.97.3-voter-set-policy-experiment`)
+
+- Commit: `058908c7` (in-band; output pinned in `voter-set-policy/out/*.{jsonl,csv}` + the
+  combined `voter-set-policy/voter-set-policy.jsonl`). Recover a past run's files with `git show <commit>:<path>`.
+- What: whether **choosing** a lift's voter set (not just checking one exists) can spread the load across many
+  hubs — the follow-on to voter-set acceptance. Adds a selection-**policy** axis (`minimal`, `share-cap` over
+  `k ∈ {0.05,0.1,0.2,0.3,0.5}`, `rotating-panel` `uniform`/`least-used`, `mixed`) on top of `rule × test ×
+  trust × well-known-fraction`, swept on `uniform` / `scale-free` (`N ∈ {100,1000}`, unlimited capacity) and the
+  capacity-aware `profiled` population (N=1000), at `D = 8`, 100 routes/cell, seeds `[1,2,3]`. Trust restricted
+  to `well-known` + `partners+well-known` (partners-of-partners ruled out; `partners` kept as a zero-hub floor);
+  `all-participants` dropped (no selection freedom). Answers debate gate 2.
+- Scale: 61,479 records across 69 `(cell × seed)` runs; 4,688 of 6,900 drawn payments routed (68 %), routes
+  2–9 parties long (67 % at L = 4–6, where the gate is read). `N = 10000` deliberately deferred (cost; see
+  README § Cost).
+- Headline (routed-weighted, split test, **acceptance restricted to L = 4–6**): **gate 2 is met with margin**,
+  but only on a well-known hub tier and only with a *rotating* panel. `rotating-panel least-used` at hub
+  fraction `f ≈ 0.1–0.2` holds split acceptance ≈ **1.00** while cutting top-voter share from the `minimal`
+  notary's **1.00** down to **0.03** (single-referee) / **0.11** (`3-of-4`) / **0.20** (`5-of-7`) — all well
+  below 0.5 — and cuts two/three-hub **collusion exposure** to **~0.055**. `share-cap` trades acceptance for
+  spread and gives no pair-collusion benefit (its pair exposure equals its single-voter share). Under
+  **`partners`** trust (no hubs) **every** policy gives **0 %** L = 4–6 split acceptance. Spread improves with
+  hub-pool size (`N × fraction`); network family barely matters.
+- Full trade-off curve, collusion, per-voter-load, the trust contrast, the honest left end (fewer than `n`
+  hubs), per-seed stability and the size effect: `voter-set-policy/README.md` § *Finding*. What the gate-2
+  verdict implies for the design is in the ticket's review handoff, not decided here.
+
+## 2026-12-18 — voter-set acceptance (ticket `13.95.3-voter-set-experiment`)
+
+- Commit: `3e500c80` (in-band; output pinned in `voter-set-acceptance/out/*.{jsonl,csv}` + the combined
+  `voter-set-acceptance/voter-set-acceptance.jsonl`). Recover a past run's files with
+  `git show <commit>:<path>`.
+- What: how often a payment route has a voter set **every party on it accepts**, swept over `rule × test ×
+  trust reading × well-known fraction` on the `uniform` / `scale-free` generators (`N ∈ {100,1000,10000}`,
+  unlimited capacity) and the capacity-aware `profiled` population (N=1000), at depth `D = 8`, 100 routes per
+  cell, seeds `[1,2,3]`.
+- Scale: 22,032 records across 102 `(cell × seed)` runs; 6,445 of 10,200 drawn payments routed (63 %), routes
+  2–9 parties long (peak at 4–6). Each `N=10000` spec runs ~2.5–3 min; full matrix, no cell-shrinking needed.
+- Headline (routed-weighted mean `shareAcceptable`, whole sweep): under **`partners`** trust `3-of-4` is
+  acceptable on 60 % of routes under the C7 test but only 4 % under split/stall, and `single-referee` on 13 %
+  (short routes only); **`partners-of-partners`** lifts `3-of-4`/C7 to 100 % and the strict tests to ~49 %;
+  under **`well-known`** trust the fixed-size rules reach ~100 % with a hub fraction of just 1–5 %, but **one
+  hub sits in every acceptable set** (top-voter share 1.00) — a notary design. `all-participants` is the one
+  rule whose well-known acceptance rises gradually (needs `f ≈ 0.5` for C7≥0.9) and the one with low
+  concentration. Network shape (profiled > scale-free > uniform) matters only at the margins.
+- Full tables (one per trust reading, by-length, composition, concentration, well-known-fraction-needed) and
+  the plain-language finding: `voter-set-acceptance/README.md` § *Finding*. What it suggests for lift-model C7
+  is in the ticket's review handoff, not decided here.
+
 ## 2026-12-06 — trading-run memory release (ticket `debt-tallysim-trading-memory-release`)
 
 - What: the trading driver now RELEASES each lift's history at its booking-complete point (the sequential-lift

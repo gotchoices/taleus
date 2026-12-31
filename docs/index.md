@@ -40,6 +40,9 @@ system) and flags its own open questions.
   language (the per-lift settlement rules): design rationale, examples and the analysed designs. Its normative
   reference — every key, term, condition and encoding — is
   [rule-language.md](../packages/tallynet/docs/rule-language.md).
+- **[../packages/tallynet/docs/nominator-liability.md](../packages/tallynet/docs/nominator-liability.md)** — nominator
+  liability (research): the party that names a lift's voters bonds for them along the route tallies, making group
+  voting available on long routes without a hub tier. Plain terms, mechanism, then formal and simulator evidence.
 - **[../packages/tallysim/docs/spec.md](../packages/tallysim/docs/spec.md)** — TallySim functional spec: what the simulator does from the user's side (real taleus-core + tallynet, simulated world; profiles and populations; long-run and single-payment modes).
 - **[../packages/tallysim/docs/design.md](../packages/tallysim/docs/design.md)** — TallySim, the platform-neutral
   tally-network simulator: seeded network generators, a whole-graph oracle (the routing ground truth), and an

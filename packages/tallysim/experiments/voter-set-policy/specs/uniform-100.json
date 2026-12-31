@@ -1,0 +1,32 @@
+{
+	"_note": "Voter-set-POLICY sweep: uniform (Erdos-Renyi) networks, UNLIMITED capacity, N=100. Adds a POLICY axis (how the lift's voter group is CHOSEN among the acceptable sets) on top of the voter-set-acceptance matrix, to measure whether spreading voters across many hubs keeps acceptance high while lowering top-voter share and collusion exposure (debate gate 2). Trust is restricted to well-known and partners+well-known (partners-of-partners is RULED OUT; plain partners kept as a floor reference), and all-participants is dropped (it has no selection freedom, so the policy runner rejects it). The well-known fraction ladder is SHORT [0.01,0.02,0.05,0.1,0.2] — the fixed-size rules saturate acceptance by f~0.01-0.05, so the expensive f->1 corner is omitted (the voter-set-acceptance baseline carries the full ladder for existence). Unlimited capacity makes routes purely topological: the voter question is about trust and shape, not capacity. The matrix (rules x tests x trust x fraction x policy) is identical across all four generator specs; only the network differs. N pinned per spec file so each regenerate.sh step stays bounded. amount is a constant 10 (as the baseline). See ../README.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "uniform", "params": { "entityCount": 100, "meanDegree": 2 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "queries": 100, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 8, "seed": 2000 }
+	},
+	"vary": [
+		{ "path": "network.params.meanDegree", "values": [0.5, 1, 1.5, 2, 3, 4, 6] },
+		{ "path": "network.params.entityCount", "values": [100] },
+		{ "path": "workload.depth", "values": [8] }
+	],
+	"seeds": [1, 2, 3],
+	"rules": [
+		{ "n": 1, "Q": 1, "label": "single-referee" },
+		{ "n": 4, "Q": 3, "label": "3-of-4" },
+		{ "n": 7, "Q": 5, "label": "5-of-7" }
+	],
+	"tests": ["c7", "split", "stall"],
+	"trust": ["partners", "well-known", "partners+well-known"],
+	"wellKnownFractions": [0.01, 0.02, 0.05, 0.1, 0.2],
+	"policies": [
+		{ "policy": "minimal" },
+		{ "policy": "share-cap", "k": 0.05 },
+		{ "policy": "share-cap", "k": 0.1 },
+		{ "policy": "share-cap", "k": 0.2 },
+		{ "policy": "share-cap", "k": 0.3 },
+		{ "policy": "share-cap", "k": 0.5 },
+		{ "policy": "rotating-panel", "mode": "uniform" },
+		{ "policy": "rotating-panel", "mode": "least-used" },
+		{ "policy": "mixed" }
+	]
+}

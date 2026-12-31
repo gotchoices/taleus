@@ -378,6 +378,13 @@ Each algorithm is a small, separately-tested method:
   at `maxDepth`. Returns `{ exists, shortestLength }`, where `shortestLength` is the BFS level at which `to`
   is first reached (BFS gives the shortest hop count for free). `maxDepth` **counts hops**: a 1-hop path is
   length 1, and a `to` reachable only at `maxDepth + 1` reports `exists: false`.
+- **Shortest route path** (`shortestRoute(from, to, amount, maxDepth)`) — the entity-id path `[from, …, to]`
+  (length = hops + 1) of the shortest capacity-feasible route, or `undefined` when none exists. An
+  **additive** companion to `routeExistence`: it runs the same bounded BFS (same `capacity ≥ amount` filter,
+  same CSR neighbour order, same first-reach detection) plus a predecessor buffer it walks back from `to`, so
+  `shortestRoute(…)?.length − 1` always equals `routeExistence(…).shortestLength`. `from === to` is a cycle,
+  not a path, and returns `undefined` (see self-payment). Used by the voter-set runner to materialise the
+  route whose parties the acceptance engine judges.
 - **Self-payment / circular clearing** (`selfPayment(node, amount, maxDepth)`, and
   `routeExistence(X, X, …)` which delegates to it) — a payment to oneself is a **cycle**, not a zero-length
   path. Shortest directed cycle through `node` with every edge `capacity ≥ amount`, bounded by `maxDepth`.
@@ -529,7 +536,9 @@ is off.
 **Pure, platform-neutral** serialisers: a record → one **JSON-lines** string (the full nested record), and a
 set of records → a **CSV summary** (one row per run; columns = `generator`, `capacity`, the varied param paths,
 `seed`, then the scalar metrics, each `DistributionSummary` expanded to `count/mean/min/max/p50/p90/p99`
-columns, each nested numeric object — e.g. the discovery sweep's `pruneReasons` — to `object.key` columns).
+columns, each nested numeric object expanded **recursively** to dotted columns — one level for the discovery
+sweep's `pruneReasons` (`pruneReasons.<reason>`), two for the voter-set sweep's composition
+(`composition.<dist>.<stat>`); arrays are skipped).
 Non-finite numbers (an unbounded max-flow is `Infinity`) serialise as JSON `null` / an empty CSV cell, matching
 the model's `Infinity ↔ null` convention; finite records round-trip through JSON-lines exactly. A streaming
 `CsvAccumulator` lets the CLI build the CSV on the **same pass** it writes JSON-lines, keeping only lightweight
@@ -555,15 +564,26 @@ order (the run scalars `deliveryBound` / `attemptedLiftCount`, `committedLiftCou
 `darkParticipantFraction` / `darkLiftFraction` scalars, then the two named-`step` late-rate views `subFloor.*`
 and `atFloor.*`). Its one departure from the shared provenance shape: each record also carries a raw per-lift
 `timings` list, which rides on the JSON-lines (so a downstream analysis can slice by route length / position
-without re-running the sweep) but is **not** flattened into the CSV — the flattener descends one level and skips
-arrays, so the nested `bySetting` deadline grid and the `timings` list are JSON-lines-only.
+without re-running the sweep) but is **not** flattened into the CSV — the flattener recurses through nested
+objects but **skips arrays**, so the nested `bySetting` deadline grid and the `timings` list are JSON-lines-only.
+
+`serialize-voter-set-records.ts` adds the **voter-set-acceptance-sweep** counterpart
+(`voterSetRecordToJsonLine`, `createVoterSetCsvAccumulator`, …) — the per-route acceptance engine swept across
+networks and voting choices. Besides its own column order (the `routedCount` / `noRouteCount` /
+`routeExistsShare` / `shareAcceptable` run scalars, the three `composition.<dist>.<stat>` distributions, then
+the `concentration.*` scalars), it is the first record to carry **non-metric matrix coordinates** — `rule`,
+`test`, `trust`, `wellKnownFraction` — which it emits via the generic machinery's optional `ExtraColumns`,
+pinned between `seed` and the metric columns (a `null` `wellKnownFraction`, for a fraction-ignoring reading,
+renders as an empty cell). Its per-length `acceptableByLength` array rides on the JSON-lines only (an array, so
+the flattener skips it).
 
 The **CLIs** (`src/cli/`) are the **only Node-specific files** in the package — they do file I/O, so they live
 outside the neutral core, are excluded from the `no-node-globals` guard and the neutral `tsconfig.build.json`,
 and are compiled with node types by `tsconfig.cli.json`. `cli/sweep.ts` drives the oracle sweep; `cli/simulate.ts`
 drives the discovery sweep (iterating the **`async`** `runSimSweep` with `for await`); `cli/consensus.ts` drives
 the consensus sweep (iterating `runConsensusSweep`); `cli/late-commit.ts` drives the late-commit sweep (iterating
-`runLateCommitSweep` — see § *Late-commit rate*); `cli/trade.ts` drives the trading run — a time **series** of
+`runLateCommitSweep` — see § *Late-commit rate*); `cli/voter-set.ts` drives the voter-set-acceptance sweep (iterating
+`runVoterSetSweep`); `cli/trade.ts` drives the trading run — a time **series** of
 one run, not a sweep, so it reads a single `SimScenario` (not a sweep spec) and takes a `--seed` (see
 § *Measuring*). Each CLI reads its spec (or scenario) JSON file, **streams** the JSON-lines
 records to stdout (or `--jsonl <path>`) as each is produced, and writes the CSV summary to `--csv <path>`:
@@ -574,6 +594,7 @@ yarn workspace tallysim simulate <spec.json> [--jsonl <out.jsonl>] [--csv <out.c
     [--trace <trace.ndjson> [--query <i> ...] [--seed <n>]]
 yarn workspace tallysim consensus <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
 yarn workspace tallysim late-commit <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
+yarn workspace tallysim voter-set <spec.json> [--jsonl <out.jsonl>] [--csv <out.csv>]
 yarn workspace tallysim trade <scenario.json> [--jsonl <out.jsonl>] [--csv <out.csv>] [--seed <n>]
 ```
 
@@ -779,6 +800,158 @@ The headline for Taleus: **mean degree ~1 buys a connected graph, but usable pay
 enough degree and enough hop budget that `degree^D ≳ N`, and real (finite, partly-consumed) capacity raises
 the bar further** — hub-heavy ("scale-free") topologies clear that bar at much lower average connectivity
 than uniform random ones.
+
+### Voter-set acceptance — can a route be given a voter set everyone accepts?
+
+`experiments/voter-set-acceptance/` is the tier's second checked-in result. A lift is decided by a group of
+**voters** named in its proposal, and every party on the payment route judges that group before it promises; a
+prudent party refuses a set it cannot trust (lift-model C7). That matters only if a route can actually be given
+a voter set everyone on it accepts — and because trust in this network is **private and pairwise** (a party
+trusts whom it opens tallies with, not a global list), the proposer cannot simply pick its own friends. This
+experiment asks, over many generated networks, **how often an acceptable voter set exists** for a route. It is a
+question about network *shape*, so it lives in the oracle tier: it never runs the protocol (it is entirely
+separate from the protocol-tier stacked-voter refusal gate), and it only measures — it does not choose a voting
+rule or a reading of trust.
+
+**The per-route decision (`src/voter-set/`, platform-neutral).** For one route (the parties from payer to
+payee), one voting rule, one acceptance test and one trust reading, the engine answers: does a set of voters
+exist that **every** party on the route accepts, and if so, which concrete set would a proposer put forward?
+
+- **Voting rule** `{ n, Q, label }` — `n` voters, `Q` of whom must agree to decide. Four rules: `single-referee`
+  (1/1), `3-of-4` (4/3), `5-of-7` (7/5), and `all-participants`, whose `n` is the route length `L` and `Q =
+  floor(2L/3) + 1` (just over two thirds), and whose voter set is **fixed to the route parties themselves**
+  (nothing to choose).
+- **Trust reading** (`voter-set/trust.ts`) — six structural readings of "whom does party `p` trust as a
+  voter?". Four are **per-party**, each giving `p` its **own** set (never assumed mutual or shared, and always
+  including `p` itself): `partners` (`p` plus everyone it holds a tally with, parallel tallies deduped),
+  `partners-of-partners` (one tally further out), `well-known` (`p` plus the network's top-degree hubs, sized by
+  a swept fraction — reusing `wellKnownEntities`), and `partners+well-known` (the union). The fifth,
+  `nomination-backed` (the nominator-liability reading, 13.991), is **route-level**, not per-party, and lives in
+  `voter-set/acceptance.ts`: under the chain-guarantee design a party accepts any voter the route's **proposer**
+  bonds for, and the proposer may bond only its own tally partners, so the universally-accepted pool is the
+  proposer's partners and acceptance turns on the *proposer's* degree, not on every party's neighbourhood. It
+  ignores the well-known fraction and the proposer defaults to the payee (the payer mirror is a spec option). The
+  sixth, `nomination-backed-no-stall-bond` (13.992), is the **counterfactual** to the fifth: identical on
+  `c7`/`split`, but on the `stall` test it does *not* count the proposer's bond (a party is trusted for a stall
+  only as the voter's own tally partner), measuring what stall availability would be lost if the panel-picker's
+  bond did not cover a silent, nothing-settles stall. The chosen § 13.992 design *does* bond stalls, so
+  `nomination-backed` is the reading it supports and this sixth reading is the measured "what if it did not".
+- **Acceptance test** (`voter-set/acceptance.ts`) — for party `p` and candidate set `V`, let `u` be how many
+  voters in `V` that `p` does **not** trust (a voter that *is* `p` counts as trusted). The route is accepted iff
+  **every** party satisfies a threshold `u ≤ t`: `c7` → `t = Q − 1` (the distrusted voters cannot form a quorum;
+  C7 as written); `split` → `t = 2Q − n − 1` (too few to split two honest parties — bound 2 of `tallynet`'s
+  voting-rules findings, since any two quorums share `2Q − n` voters); `stall` → `t = n − Q` (too few to
+  withhold a quorum). A negative `t` is unsatisfiable, so that degenerate rule/test is simply unacceptable.
+- **Existence search by signature reduction.** For the choosing rules the candidate universe is every entity (up
+  to 10,000), so enumerating "choose `n`" is intractable. Instead each entity gets an `L`-bit **signature** —
+  bit `j` set iff route party `j` trusts it — because a voter's effect on acceptance depends **only** on its
+  signature. Candidates are grouped by signature (≤ `2^L` types, each capped at `n`), and a pruned DFS over the
+  types decides whether `n` voters can be chosen so that every party is trusted by at least `n − t` of them.
+  `all-participants` needs no search (the voters are the route). Routes stay short (bounded by `D + 1`), so
+  `2^L` and the DFS stay cheap; the 32-bit mask budget and the DFS blow-up are guarded tripwires in the engine.
+- **The fixed chosen-set rule.** When a set exists the DFS returns the **first feasible** one under a fixed
+  preference order (most-route-parties-trusting signatures first, ties by smaller mask, taking as many as
+  possible of each) — deterministically the set a prudent proposer biased toward widely-trusted voters would put
+  forward, not a neutral pick. The composition and concentration metrics are read against this one set, so the
+  run is reproducible.
+
+**The sweep (`voter-set/runner.ts`, driven by `cli/voter-set.ts`).** A dedicated `runVoterSetSweep` generator
+materialises each network cell once, draws the payment routes once (reconstructing each with
+`Oracle.shortestRoute`), then evaluates the full `rule × test × trust × well-known-fraction` matrix over those
+shared routes and aggregates one `VoterSetRunMetrics` per matrix cell. Its two seed streams (network, workload)
+match the oracle runner's discipline, so the same spec replays byte-for-byte. The headline metric is
+`shareAcceptable` (routed payments with an acceptable set ÷ routed payments; no-route payments excluded, never
+`NaN`); it also records the share **by route length**, the chosen set's **composition** (on-route / outsider /
+well-known counts), and its **concentration** (top-voter share; fewest distinct voters whose routes cover half
+and nine tenths of the acceptable routes — a greedy cover, so a high value states plainly that the design leans
+on a few notary-like parties). The cross-cell **well-known fraction needed** (smallest fraction reaching
+`shareAcceptable ≥ 0.9`) spans cells and is computed in the experiment's analysis, not per run.
+
+The checked-in experiment sweeps seven specs — the `uniform` and `scale-free` generators at sizes `N ∈ {100,
+1000, 10000}` with **unlimited** capacity (the voter question is about trust and shape, not capacity, so routes
+are purely topological), plus the **profiled** population (real per-entity credit limits, capacity-aware
+routes), whose `connector` hubs are the natural well-known voters — all at one depth bound `D = 8`, over seeds
+`[1, 2, 3]`, 100 routes per cell. One spec per generator per size keeps each `regenerate.sh` step well inside
+the runner's idle window (the two `N = 10000` specs run ~2.5–3 min each); byte-stability is guarded by the same
+two-layer drift guard as route-existence.
+
+**What the data shows.** Whether a route can be given an acceptable voter set turns almost entirely on the
+**reading of trust**, secondarily on the **rule**, and only at the margins on the network. Under plain
+`partners` trust most multi-party rules fail past a short route (each rule has a hard route-length cliff, because
+no outsider is a partner of every party and the middle parties don't trust enough of each other), and the C7
+test is far more forgiving than the stricter split/stall tests. Letting parties also trust **well-known hubs**
+flips the fixed-size rules to near-universal acceptance with as little as 1 % of the network recognised — but
+then **one hub sits in the chosen set of essentially every route** (maximal concentration: a hub-voter design is
+a notary design). `all-participants` is the one rule whose well-known acceptance rises gradually with the hub
+fraction and the one that stays spread across many voters, at the cost of needing much of the route online.
+Extending trust one hop (`partners-of-partners`) is the cheapest large gain without any hubs, but its reach runs
+out in the middle of a long route (it collapses to 0 % on the strict split test by six parties).
+`nomination-backed` is the one hub-free reading with **no length cliff** — acceptance tracks the proposer's tally
+degree, not the middle parties' neighbourhoods — so it keeps a split-safe panel reachable on 5–6-hop routes while
+spreading the voter load across the graph (the lowest top-voter share of any reading, the opposite of the hub
+tier's single notary). The full tables
+(one per trust reading, plus by-length / composition / concentration / fraction-needed) and the plain-language
+finding are in [`../experiments/voter-set-acceptance/README.md`](../experiments/voter-set-acceptance/README.md)
+§ *Finding*; what this suggests for lift-model C7 is a reading for the developer, carried in the ticket's review
+handoff, not decided here.
+
+### Voter-set policy — can the chosen set spread across many hubs?
+
+`experiments/voter-set-policy/` is the follow-on to voter-set acceptance. The acceptance experiment found that a
+well-known-hub trust reading makes almost every route acceptable under a fixed-size rule, but that the
+first-feasible (proposer-biased) set puts **one hub in essentially every route's voter group** — a
+concentration-of-power and collusion target. This experiment asks whether one can *choose* the voter set, among
+the many acceptable ones, to **spread the load across many hubs** while keeping acceptance high. Where the
+acceptance engine asks "does an acceptable set exist, and what is the first-feasible one?", this asks "which
+concrete set does a given selection *policy* pick?", then measures the spread and collusion of the chosen sets.
+It stays in the oracle tier (it never runs the protocol) and only measures.
+
+**The selection policies (`src/voter-set/policy.ts`, platform-neutral).** `makePolicySelector(policy,
+routedCount, rng)` returns one **stateful per-matrix-cell** selector, called once per route in draw order.
+Policies apply to the **choosing rules only** (`single-referee`, `3-of-4`, `5-of-7`); `all-participants` has no
+selection freedom and is rejected. The policies: `minimal` (the acceptance engine's first-feasible set — the
+concentrated baseline), `share-cap` (`k ∈ (0,1]`: no voter may sit in more than a fraction `k` of the chosen
+sets — the existence search re-runs per route with capped voters made ineligible, losing some acceptance as its
+price for spread), `rotating-panel` (`uniform` | `least-used`: draw the whole group from the pool of hubs
+**every** route party trusts, so every pick is universally trusted and costs no acceptance; `least-used`
+equalises usage), and `mixed` (one route party plus `n−1` pool hubs, verified against the test before use). The
+PRNG is injected; the runner re-seeds it per route so draws are independent of earlier routes' consumption.
+
+**The spread + collusion metrics (`src/voter-set/policy-metrics.ts`).** `summarizeVoterSetPolicyRun` extends the
+baseline `VoterSetRunMetrics` (delegating the shared share/length/composition/concentration fields to
+`summarizeVoterSetRun`, so the two never drift) with the **per-voter load** distribution (how many acceptable
+sets each distinct voter appears in) and the **collusion exposure** — the share of acceptable lifts the single
+worst smallest-splitting coalition of size `s = max(1, 2Q−n)` sits inside (`s = 1` for single-referee, `2` for
+`3-of-4`, `3` for `5-of-7`; at `s = 1` it equals the inherited `topVoterShare`). The existing
+`composition.onRoute` distribution already answers the hub-with-a-stake case (how often a chosen voter is itself
+on the route), so no extra metric is added for it.
+
+**The sweep (`voter-set/policy-runner.ts`, driven by `cli/voter-set-policy.ts`).** A dedicated
+`runVoterSetPolicySweep` generator mirrors the acceptance runner cell-for-cell (same network/workload seed
+streams, same draw-once discipline) and adds the policy axis innermost, so a `minimal` sweep reproduces the
+acceptance experiment's numbers exactly. It is a **separate** CLI, serialiser (`serialize-voter-set-policy-records.ts`)
+and experiment directory, so the acceptance experiment's code path and committed data stay byte-identical. The
+checked-in experiment sweeps five specs — `uniform` / `scale-free` at `N ∈ {100, 1000}` (unlimited capacity) and
+the `profiled` population — over `rule × test × trust × well-known-fraction × policy`, with trust restricted to
+`well-known` and `partners+well-known` (partners-of-partners ruled out, `partners` kept as a zero-hub floor), a
+short fraction ladder `[0.01 … 0.2]`, and `k ∈ {0.05 … 0.5}` on `share-cap`. `N = 10000` is deferred on cost
+(`share-cap` re-runs the search per `k` per route); the two-layer drift guard is the same as the other
+experiments.
+
+**What the data shows.** The debate's gate 2 — ≥ 80 % split acceptance at L = 4–6 with top-voter share well
+below 0.5 — is **reachable with margin, but only on a well-known-hub reading and only with a *rotating* panel**.
+A `rotating-panel` (best: `least-used`) at a hub fraction of ≈ 0.1–0.2 holds split acceptance ≈ 1.00 while
+cutting top-voter share from the `minimal` notary's ≈ 1.00 down to ≈ 0.03 / 0.11 / 0.20 (single-referee /
+`3-of-4` / `5-of-7`) and two/three-hub collusion exposure to ≈ 0.055 — because every hub it seats is universally
+trusted, so split and stall are as easy as C7. `share-cap` buys spread only by giving up acceptance and gives no
+*pair*-collusion benefit (its pair exposure equals its single-voter share, since the proposer bias keeps
+recombining the same capped pool). Under plain `partners` trust every policy gives 0 % L = 4–6 split acceptance,
+so the whole result rests on a recognised-hub tier; the spread improves with the hub-pool size (`N × fraction`)
+far more than with the network family. The full trade-off curve, collusion, per-voter load, the trust contrast,
+the honest left end (fewer than `n` hubs) and the per-seed stability are in
+[`../experiments/voter-set-policy/README.md`](../experiments/voter-set-policy/README.md) § *Finding*; what the
+gate-2 verdict implies for promoting the hub-voter design is a reading for the developer, carried in the ticket's
+review handoff, not decided here.
 
 ## Node / manager boundary
 

@@ -1,0 +1,32 @@
+{
+	"_note": "Voter-set-POLICY sweep: uniform (Erdos-Renyi) networks, UNLIMITED capacity, N=1000. Same policy matrix as uniform-100.json (rules x tests x trust x short fraction ladder x policy); only the network size differs. See uniform-100.json for the full rationale (policy axis, trust restriction, short fraction ladder, why unlimited capacity). N pinned per spec file so each regenerate.sh step stays bounded; this is the heaviest generator spec because share-cap re-runs the existence search per k per route over a 1000-node candidate universe. See ../README.md and packages/tallysim/docs/design.md.",
+	"base": {
+		"network": { "generator": "uniform", "params": { "entityCount": 1000, "meanDegree": 2 }, "capacity": { "kind": "unlimited" }, "seed": 1000 },
+		"workload": { "queries": 100, "amount": { "dist": "constant", "params": { "value": 10 } }, "depth": 8, "seed": 2000 }
+	},
+	"vary": [
+		{ "path": "network.params.meanDegree", "values": [0.5, 1, 1.5, 2, 3, 4, 6] },
+		{ "path": "network.params.entityCount", "values": [1000] },
+		{ "path": "workload.depth", "values": [8] }
+	],
+	"seeds": [1, 2, 3],
+	"rules": [
+		{ "n": 1, "Q": 1, "label": "single-referee" },
+		{ "n": 4, "Q": 3, "label": "3-of-4" },
+		{ "n": 7, "Q": 5, "label": "5-of-7" }
+	],
+	"tests": ["c7", "split", "stall"],
+	"trust": ["partners", "well-known", "partners+well-known"],
+	"wellKnownFractions": [0.01, 0.02, 0.05, 0.1, 0.2],
+	"policies": [
+		{ "policy": "minimal" },
+		{ "policy": "share-cap", "k": 0.05 },
+		{ "policy": "share-cap", "k": 0.1 },
+		{ "policy": "share-cap", "k": 0.2 },
+		{ "policy": "share-cap", "k": 0.3 },
+		{ "policy": "share-cap", "k": 0.5 },
+		{ "policy": "rotating-panel", "mode": "uniform" },
+		{ "policy": "rotating-panel", "mode": "least-used" },
+		{ "policy": "mixed" }
+	]
+}

@@ -7,6 +7,7 @@ import { stringify as stringifyYaml } from 'yaml'
 import {
 	INDEX_END,
 	INDEX_START,
+	normalizeEol,
 	parseEntries,
 	parseEntry,
 	renderIndexTable,
@@ -27,7 +28,10 @@ describe('catalog index is current', () => {
 			.sort()
 			.map((filename) => ({ filename, markdown: readFileSync(join(CATALOG_DIR, filename), 'utf8') }))
 		const entries = parseEntries(files, findings)
-		const readme = readFileSync(join(CATALOG_DIR, 'README.md'), 'utf8')
+		// Normalize the on-disk README's line endings: a Windows checkout (git `autocrlf`) carries CRLF
+		// while `spliceIndex` emits LF, and EOLs are not catalog content — compare modulo EOL so the
+		// check fails only on a genuinely stale index, not on the checkout's line endings.
+		const readme = normalizeEol(readFileSync(join(CATALOG_DIR, 'README.md'), 'utf8'))
 		const regenerated = spliceIndex(readme, renderIndexTable(entries))
 		if (regenerated !== readme) {
 			throw new Error('catalog/README.md index is stale — run `yarn catalog:index` to regenerate it')

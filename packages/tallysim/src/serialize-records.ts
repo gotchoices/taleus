@@ -62,29 +62,31 @@ export function distributionColumns(prefix: string): string[] {
 }
 
 /**
- * Flatten a metrics object into scalar `column → number` entries (only the present fields). A top-level number
- * maps to its own name; a nested object (a `DistributionSummary`, or a numeric tally like `pruneReasons`)
- * expands its scalar sub-fields as `key.sub`.
+ * Flatten a metrics object into scalar `column → number` entries (only the present numeric fields), keyed by
+ * dotted path. A top-level number maps to its own name; a nested object expands recursively as
+ * `key.sub`, `key.sub.subsub`, … (a `DistributionSummary` → `pathLength.count`; the voter-set
+ * `composition.onRoute.count` two levels down). **Arrays are skipped** — they ride on the JSON-lines artifact
+ * only (the late-commit `bySetting` grid / `timings`, the voter-set `acceptableByLength`). Every one-level
+ * shape produces the identical columns it did before recursion, so the pinned CSV outputs are unchanged.
  */
 function flattenMetrics<M>(metrics: M): Map<string, number> {
 	const out = new Map<string, number>()
-	const record = metrics as unknown as Record<string, unknown>
-	// NOTE: descends exactly one level (number, or an object of numbers). Every metrics shape today is flat or
-	// one-deep (DistributionSummary, pruneReasons); a future two-level-nested numeric object would be silently
-	// dropped from the CSV — recurse here (and widen the column-order lists) if that shape ever appears.
-	for (const key of Object.keys(record)) {
-		const value = record[key]
-		if (typeof value === 'number') {
-			out.set(key, value)
-		} else if (value !== null && typeof value === 'object') {
-			for (const [sub, subValue] of Object.entries(value as Record<string, unknown>)) {
-				if (typeof subValue === 'number') {
-					out.set(`${key}.${sub}`, subValue)
-				}
-			}
-		}
-	}
+	collectNumbers('', metrics, out)
 	return out
+}
+
+/** Recursively collect numeric leaves into `out` keyed by dotted `prefix`; arrays are skipped (JSON-lines-only). */
+function collectNumbers(prefix: string, value: unknown, out: Map<string, number>): void {
+	if (typeof value === 'number') {
+		out.set(prefix, value)
+		return
+	}
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+		return
+	}
+	for (const [key, sub] of Object.entries(value as Record<string, unknown>)) {
+		collectNumbers(prefix === '' ? key : `${prefix}.${key}`, sub, out)
+	}
 }
 
 /** Format one CSV cell: non-finite / missing → empty; strings escaped per RFC 4180. */
@@ -110,10 +112,27 @@ export interface CsvAccumulator<M> {
 }
 
 /**
+ * Extra, non-metric columns a record carries beyond the shared provenance shape — e.g. the voter-set sweep's
+ * matrix coordinates (`rule` / `test` / `trust` / `wellKnownFraction`), which are not numeric metrics and not
+ * `params`. They are **always** emitted (pinned), placed between `seed` and the metric columns. A `null` /
+ * `undefined` value renders as an empty cell.
+ */
+export interface ExtraColumns<M> {
+	/** The column names, in header order (inserted after `seed`, before the metric columns). */
+	order: readonly string[]
+	/** The extra cell values for one record (the record is the concrete type, cast from `MetricsRecord<M>`). */
+	valuesOf: (record: MetricsRecord<M>) => Record<string, number | string | null | undefined>
+}
+
+/**
  * Create a {@link CsvAccumulator} for records whose metrics columns follow `metricOrder` (the canonical order;
  * only the columns actually seen in the data are emitted). The oracle and sim serialisers pass their own order.
+ * An optional {@link ExtraColumns} adds pinned non-metric columns (the voter-set coords) after `seed`.
  */
-export function createSweepCsvAccumulator<M>(metricOrder: readonly string[]): CsvAccumulator<M> {
+export function createSweepCsvAccumulator<M>(
+	metricOrder: readonly string[],
+	extra?: ExtraColumns<M>,
+): CsvAccumulator<M> {
 	const paramPaths = new Set<string>()
 	const metricColumns = new Set<string>()
 	const rows: Map<string, number | string>[] = []
@@ -128,6 +147,15 @@ export function createSweepCsvAccumulator<M>(metricOrder: readonly string[]): Cs
 				row.set(path, value)
 			}
 			row.set('seed', record.seed)
+			if (extra !== undefined) {
+				const values = extra.valuesOf(record)
+				for (const column of extra.order) {
+					const value = values[column]
+					if (value !== null && value !== undefined) {
+						row.set(column, value)
+					}
+				}
+			}
 			for (const [column, value] of flattenMetrics(record.metrics)) {
 				metricColumns.add(column)
 				row.set(column, value)
@@ -140,6 +168,7 @@ export function createSweepCsvAccumulator<M>(metricOrder: readonly string[]): Cs
 				'capacity',
 				...[...paramPaths].sort(),
 				'seed',
+				...(extra?.order ?? []),
 				...metricOrder.filter((column) => metricColumns.has(column)),
 			]
 			const lines = [header.map(formatCell).join(',')]
@@ -152,8 +181,12 @@ export function createSweepCsvAccumulator<M>(metricOrder: readonly string[]): Cs
 }
 
 /** A set of records as a CSV summary string (header + one row per run) for the given metric-column order. */
-export function metricsRecordsToCsv<M>(records: readonly MetricsRecord<M>[], metricOrder: readonly string[]): string {
-	const accumulator = createSweepCsvAccumulator<M>(metricOrder)
+export function metricsRecordsToCsv<M>(
+	records: readonly MetricsRecord<M>[],
+	metricOrder: readonly string[],
+	extra?: ExtraColumns<M>,
+): string {
+	const accumulator = createSweepCsvAccumulator<M>(metricOrder, extra)
 	for (const record of records) {
 		accumulator.add(record)
 	}

@@ -50,6 +50,14 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
     pull from a referee or contact point). [delivery](findings/delivery.md), [linear lifts](findings/linear-lifts.md).
   - `Recovery.tla` (`EXTENDS Settlement`) — commit-wins plus append-only recovery chits licensed by a proven double
     vote. [recovery](findings/recovery.md), [payee decides](findings/payee-decides.md).
+  - `PayeeReferee.tla` (`EXTENDS Recovery`) — "payee decides" candidate 2: the payee is the sole commit voter and a
+    referee acts as timekeeper only (receipt before the deadline / expired after it; expired-without-receipt
+    licenses the full payee-boundary unwind). Switch-gated, FALSE-by-default layers on the honest module: the
+    byzantine timekeeper (`ByzRefBothOn` / `ByzRefExpiredOnlyOn`, 13.4892), the frozen-wave completion licence
+    (`FinishFrozenWaveOn`, 13.48954), A5's order-free reverse (`OrderFreeReverseOn`, 13.61), and the untimed
+    single-answer referee standing in for a quorum of timekeepers (`UntimedRefOn`, 13.93 — the group-of-timekeepers
+    study's Half 2). [payee decides](findings/payee-decides.md),
+    [ballot voting § group of timekeepers](findings/ballot-voting.md).
   - `Silence.tla` (`EXTENDS Recovery`), `SilenceOverlift.tla` (`EXTENDS Silence`) — timeout reversal, re-assertion, the credit-limit
     layer. [silence](findings/silence.md).
   - `Local.tla` (`EXTENDS Recovery`) — the local lift: payee-only decider, two-party and carried release, confirmation;
@@ -58,6 +66,41 @@ of freedom the 13.41 voting-rules sweep uses to exhibit a rule that fails `Atomi
   - `SeqSign.tla`, `ClosedStep.tla` (`EXTENDS Settlement`), `Secession.tla` (`EXTENDS Recovery`) — the three A10
     untested-idea models: chain signing, the optional "closed" step, and the seceding innocent arc (the `sup`
     mutual-supersession layer + the abstract healing lift). [untested ideas](findings/untested-ideas.md).
+  - `Ballot.tla` — **standalone** (does not extend `Settlement`): voting in numbered ballots (13.91), the
+    logical-clock replacement for the wall-clock deadline. Voters only, one global grow-only fact set; a voter
+    whose deadline passes gives up on the current ballot instead of casting a final void; later votes cite the
+    quorum that licenses them, and a decision certificate is Q counted confirms. Constants of note: `ByzFlood`
+    (the flooded maximal adversary — sound for safety only, argument in the module header) and
+    `CountUnjustified` (the control that disables the citation check). The big configs check `SafetyAll` (the
+    LET-factored conjunction of the nine named invariants — same semantics, far cheaper; diagnose a violation
+    by re-running with the named list). `LiveBallot.tla` (`EXTENDS Ballot`) is the 13.92 liveness layer:
+    each live action is its base action plus a timeliness guard (`SyncFrom` — ballots from that number on are
+    timely; `EvidenceMay = FALSE` removes the promise set entirely), so `LiveSpec` refines `Spec` and the
+    13.91 safety verdicts carry over; checked with `PROPERTY Terminates` under weak fairness on honest actions
+    only (none on `ByzSign`), or — on carriers whose graph defeats TLC's SCC search — as the equivalent plain
+    invariant `QuiescentDecided` (the live graph is a DAG, so fair behaviours end at honest-quiescent states;
+    argument in the module). The live guards test the absence of unseen quorums, so `ByzFlood` is **unsound**
+    in live configs — liars reveal by staged `ByzSign`, usually a small named-strategy menu.
+    The 13.93 `Timekeeper*` / `LiveTimekeeper*` configs re-read the same two modules (untouched) as a GROUP OF
+    TIMEKEEPERS for the payee-decides design — yes = receipt, no = expired, evidence = the payee's commit — so a
+    quorum, not one referee, produces the receipt/expired certificate; joined (argued) to `PayeeReferee.tla`'s
+    untimed referee (`UntimedRefOn`).
+    [ballot voting](findings/ballot-voting.md) (§ liveness, incl. a correction to the 13.91
+    `HonestNeverBreaksLock` record; § group of timekeepers).
+  - `GatedBalance.tla` (`EXTENDS Recovery`) — the balance layer for design (c), "payee decides,
+    certificate-gated" (13.98): nothing settles without the group's **received** certificate, nothing is
+    released without its **expired** certificate.  The certificate is an ABSTRACT ORACLE — two monotone
+    god's-eye booleans (`received`/`expired`, the `PayeeReferee` `receipt`/`rexpired` idiom) whose guards
+    assume `Ballot.tla`'s checked guarantees (`Validity`, `Agreement`, `ConfirmsImplyQuorum`) rather than
+    re-derive them.  `RecoveryEnabled = FALSE` keeps the recovery layer dead (design (c) has no reversal),
+    and `edge` is written **only** by the certificate-gated `GatedCommit`/`GatedRelease` — base
+    `Finalize`/`Refinalize` are not `GBNext` disjuncts (settling on the payee's commit alone is design (b)).
+    The `OverBudget` switch (FALSE by default) models two lying timekeepers of four
+    (`TimekeeperTwoLiars`): both certificates can form and one honest party ends one unit short.
+    Run `./bin/tlc -fpmem 0.5 -metadir <local> -config GatedWithinBudget.cfg GatedBalance.tla` (every
+    `Gated*.cfg` / `scratch-Gated*.cfg` runs the same way).  No `ExploreFrontier` in any config (none is
+    needed — `edge` writes stop and nothing re-opens — and the discipline is kept anyway).
+    [ballot-voting § certificate-gated balance](findings/ballot-voting.md#certificate-gated-balance-1398-does-design-c-keep-every-honest-party-whole).
   - Each checked configuration is a companion `<Name>.tla` + `<Name>.cfg` (TLC configs cannot express tuples, so
     route constants are defined in the companion module). `scratch-*.cfg` files are probes. Every configuration,
     with its result, is listed in [`findings/runs.md`](findings/runs.md).
@@ -120,6 +163,7 @@ records follow. [`findings/runs.md`](findings/runs.md) lists every configuration
 | [Partition unwind](findings/partition-unwind.md) | The leading mix, R-final, plus a release-triggered reversal that unwinds the half-done payment toward the payee. At 3 parties a late message now costs a failed sale, never a lost unit (complete proof), the old permanent short becomes self-fixable with one signature, and value overlift stays zero; on longer routes a mid-route release still makes the payer pay for a dead sale and defeats the ship-on-confirmation signal — the confirmation is a real proof only on the 3-party route. |
 | [Human stall](findings/human-stall.md) | The leading mix, R-final, with the deadline release replaced by a two-signed stall to humans: at the deadline both partners co-sign a stall that suspends the tally (no value moves) until it self-heals from the record or a person signs a distinct high-key override (commit or void), untimed. Byte-identity off and all eight reachability witnesses hold; no honest party short at a decided rest (bounded carrier, exhaustive search deferred), but nothing below an undecided override is ever final — the cure trades R-final's permanent short for suspended finality, and a dark partner can block the stall. Model ticket; the side-by-side risk/performance profile is the companion runs study. |
 | [Local lift](findings/local-lift.md) | No voters or referees. Two-party release can leave a relay short when receivers release freely; carried release moves the loss to the payee or a dark party; the payer's confirmation gives a ship signal at one unit of overlift. |
+| [Ballot voting](findings/ballot-voting.md) | Votes bound to numbered ballots — give up on a ballot, not on the lift. **Safety (13.91):** with Q = 3 of 4 one lying voter cannot split the lift even with honest voters divided by the deadline race (complete); thin quorums and two liars still split; over budget every split stays provable from signatures, but only while each vote's cited justification is checked. **Liveness (13.92):** with ballots timely from some point a divided ballot always re-converges (complete); a lone liar only delays (one wasted ballot under a proposer, unbounded leaderless); two silent voters, or one silent + one liar, stall. **Group of timekeepers (13.93):** read as a quorum producing the receipt/expired certificate for payee-decides, one lying timekeeper of four can no longer forge an expired or freeze an unwind, a silent payee's lift ends expired with no person, and the remaining price is the payee that commits before a quorum of deadlines. **Beside the candidates (13.94):** the first several-voter design here that one liar cannot split — but, unlike the single-decider family, it needs every participant to trust that fewer than a third of the voters lie, and whether such a voter set exists for a real route is unmeasured (`tallysim-voter-set-acceptance`). |
 | [Untested ideas (A10)](findings/untested-ideas.md) | Model B (sequential chain signing): an honest successor blocks a mid-chain double, but the LAST signer can mint two conflicting commits or stall forever; adding a deadline referee bounds the wait at the price of a split (first-wins) or a timed flip (chain-wins). Model C (optional "closed" step): a full closed set makes a void final, but one withheld signature keeps it provisional forever, and closure-wins can permanently split honest parties while proof-wins lets a double-signer undo the closure. Model D (secession of an innocent arc): a seceded arc is square; if the deadbeats later commit, exactly the arc's two end nodes end one unit apart, equal and opposite, and no remote party is touched — but one silent arc member blocks the whole secession. A closing cross-design comparison places all three beside the leading candidate on the same five questions, and flags the one finality-vs-fraud-proof decision Model C and secession share. A follow-up runs that decision on secession's own carrier with a double-signing stuck party: if the supersession outranks the fraud proof every 13.633 verdict stands and the recovery wave hands the boundary loss to the cheat, while if the proof outranks it the agreement un-finalises (a seceded edge reads value again, a short party can have nothing left to attach) — though with the wave armed, either ranking ends with no honest party short and the cheat bearing the unit. |
 
 ## Notes for extension

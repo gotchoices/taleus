@@ -18,7 +18,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { parseEntries, renderIndexTable, spliceIndex } from '../src/ruleset/catalog-index.js'
+import { normalizeEol, parseEntries, renderIndexTable, spliceIndex } from '../src/ruleset/catalog-index.js'
 
 const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CATALOG_DIR = join(PACKAGE_DIR, 'catalog')
@@ -43,7 +43,9 @@ function main(): void {
 	const entries = parseEntries(files, knownFindings())
 	const table = renderIndexTable(entries)
 
-	const current = readFileSync(README, 'utf8')
+	// Compare modulo EOL: `spliceIndex` returns LF, but a Windows checkout (git `autocrlf`) hands us a
+	// CRLF `current`, which would otherwise look stale every run and rewrite the file to mixed endings.
+	const current = normalizeEol(readFileSync(README, 'utf8'))
 	const next = spliceIndex(current, table)
 	if (next === current) {
 		console.log(`catalog index already current (${entries.length} entries).`)

@@ -88,6 +88,12 @@ export class Oracle {
 	private readonly level: Int32Array
 	/** BFS frontier queue (size `entityCount`; a node is enqueued at most once per query). */
 	private readonly queue: Int32Array
+	/**
+	 * BFS predecessor of each node, valid only while `visited[node] === visitGen` (`-1` at the source). Only
+	 * {@link shortestRoute} writes and reads it — to walk a shortest path back from `to`; {@link routeExistence}
+	 * never touches it, so its pinned bytes are unaffected.
+	 */
+	private readonly parent: Int32Array
 	/** DFS "currently on the search path" marker for cycle enumeration; set on descend, cleared on unwind. */
 	private readonly onPath: Uint8Array
 	/**
@@ -105,6 +111,7 @@ export class Oracle {
 		this.visited = new Int32Array(n)
 		this.level = new Int32Array(n)
 		this.queue = new Int32Array(n)
+		this.parent = new Int32Array(n)
 		this.onPath = new Uint8Array(n)
 		this.pathTally = new Int32Array(n + 1)
 	}
@@ -167,6 +174,89 @@ export class Oracle {
 			}
 		}
 		return { exists: false }
+	}
+
+	/**
+	 * The entity-id path of the shortest capacity-feasible route for a payment of `amount` from `from` to `to`
+	 * within `maxDepth` hops — `[from, …, to]` (length = hops + 1) — or `undefined` when no such route exists.
+	 *
+	 * An **additive** companion to {@link routeExistence} (its bytes are pinned by other experiments, so this
+	 * never calls through it and never alters it). It runs the *same* bounded BFS — same `capacity >= amount`
+	 * filter, same CSR neighbour order, same `maxDepth`-counts-hops bound, same first-reach detection of `to` —
+	 * additionally recording a predecessor on each node's first discovery, then walks the predecessors back
+	 * from `to`. Two guarantees follow and are tested: `shortestRoute(...)?.length − 1` always equals
+	 * `routeExistence(...).shortestLength`, and every consecutive pair on the returned path is joined by a
+	 * directed edge with `capacity >= amount`. Deterministic: BFS discovery order is fixed by CSR order, so the
+	 * reconstructed shortest path is unique for a given graph + query.
+	 *
+	 * `from === to` is **out of scope** and returns `undefined`: a payment to oneself is a cycle, not a path
+	 * (see {@link selfPayment}), and this study's payments are always distinct pairs (`drawPaymentPair` never
+	 * draws `from === to`), so it is never called that way.
+	 */
+	shortestRoute(from: number, to: number, amount: number, maxDepth: number): number[] | undefined {
+		this.requireNode(from)
+		this.requireNode(to)
+		requirePositiveAmount(amount)
+		requireDepth(maxDepth)
+		if (from === to) {
+			return undefined // a self-payment is a cycle, not a path — out of scope for this query
+		}
+
+		const { offsets, targets, capacities } = this.graph
+		const gen = ++this.visitGen
+		this.visited[from] = gen
+		this.level[from] = 0
+		this.parent[from] = -1
+		this.queue[0] = from
+		let head = 0
+		let tail = 1
+
+		while (head < tail) {
+			const u = this.queue[head++]
+			const lu = this.level[u]
+			if (lu === maxDepth) {
+				continue // at the depth bound; expanding would exceed maxDepth hops
+			}
+			const end = offsets[u + 1]
+			for (let e = offsets[u]; e < end; e++) {
+				if (capacities[e] < amount) {
+					continue
+				}
+				const v = targets[e]
+				if (v === to) {
+					this.parent[v] = u // first reach in BFS order ⇒ a shortest path; record and reconstruct
+					return this.reconstructPath(from, to)
+				}
+				if (this.visited[v] !== gen) {
+					this.visited[v] = gen
+					this.level[v] = lu + 1
+					this.parent[v] = u
+					this.queue[tail++] = v
+				}
+			}
+		}
+		return undefined
+	}
+
+	/**
+	 * Walk {@link parent} back from `to` to `from` and return the forward path `[from, …, to]`. Each node's
+	 * predecessor sits at a strictly smaller BFS level, so the walk is finite; the `entityCount` step cap is a
+	 * guard that turns a corrupt chain into a thrown error rather than an infinite loop.
+	 */
+	private reconstructPath(from: number, to: number): number[] {
+		const path: number[] = []
+		let cur = to
+		for (let steps = 0; steps <= this.graph.entityCount; steps++) {
+			path.push(cur)
+			if (cur === from) {
+				path.reverse()
+				return path
+			}
+			cur = this.parent[cur]
+		}
+		throw new Error(
+			`oracle.shortestRoute: predecessor chain from ${String(to)} did not reach ${String(from)} within entityCount steps`,
+		)
 	}
 
 	/**

@@ -1,7 +1,9 @@
 import { SeededRandom } from 'tallynet/testing'
+import { capFoilToStock, capStockToFoil } from './capacity.js'
 import { uniform } from './generators/index.js'
 import { FORMAT_VERSION, type Network, type Tally } from './model.js'
 import { Oracle } from './oracle.js'
+import { drawPaymentPair } from './workload.js'
 
 /** Wrap hand-built tallies in a minimal {@link Network}. */
 function net(entityCount: number, tallies: Tally[]): Network {
@@ -278,4 +280,64 @@ describe('Oracle — performance smoke (seconds, not minutes)', () => {
 		// Generous ceiling (CI machines vary); the point is "seconds, not minutes".
 		expect(elapsedMs).toBeLessThan(30_000)
 	}, 120_000)
+})
+
+describe('Oracle.shortestRoute — the entity-id path of the shortest route', () => {
+	/** True iff a directed edge `a → b` of `capacity ≥ amount` exists (either tally direction). */
+	function hasDirectedEdge(network: Network, a: number, b: number, amount: number): boolean {
+		return network.tallies.some(
+			(t) =>
+				(t.stock === a && t.foil === b && capStockToFoil(t) >= amount) ||
+				(t.stock === b && t.foil === a && capFoilToStock(t) >= amount),
+		)
+	}
+
+	it('returns the path along a directed line, [from, …, to]', () => {
+		const o = Oracle.fromNetwork(net(4, [edge(0, 1, 10), edge(1, 2, 10), edge(2, 3, 10)]))
+		expect(o.shortestRoute(0, 3, 5, 5)).toEqual([0, 1, 2, 3])
+	})
+
+	it('takes a longer qualifying detour when the direct edge is under capacity', () => {
+		const o = Oracle.fromNetwork(net(3, [edge(0, 2, 3), edge(0, 1, 10), edge(1, 2, 10)]))
+		expect(o.shortestRoute(0, 2, 5, 4)).toEqual([0, 1, 2])
+	})
+
+	it('returns undefined when no route exists within the depth bound', () => {
+		const o = Oracle.fromNetwork(net(4, [edge(0, 1, 10), edge(1, 2, 10), edge(2, 3, 10)]))
+		expect(o.shortestRoute(0, 3, 5, 2)).toBeUndefined()
+	})
+
+	it('returns undefined for from === to (a self-payment is a cycle, out of scope)', () => {
+		const o = Oracle.fromNetwork(net(3, [edge(0, 1, 10), edge(1, 2, 10), edge(2, 0, 10)]))
+		expect(o.shortestRoute(0, 0, 5, 3)).toBeUndefined()
+	})
+
+	it('agrees with routeExistence on length and returns a capacity-feasible path, across seeds', () => {
+		const pick = new SeededRandom(7007)
+		for (let seed = 0; seed < 40; seed++) {
+			// Capacities in [0,4] exercise the capacity filter (including zero-capacity directions).
+			const network = uniform({ entityCount: 9, meanDegree: 3, seed, capacity: { kind: 'uniform', min: 0, max: 4 } })
+			const o = Oracle.fromNetwork(network)
+			for (let trial = 0; trial < 6; trial++) {
+				const [from, to] = drawPaymentPair(network.entityCount, pick)
+				const amount = 1 + pick.nextInt(4)
+				const maxDepth = 2 + pick.nextInt(4)
+				const existence = o.routeExistence(from, to, amount, maxDepth)
+				const path = o.shortestRoute(from, to, amount, maxDepth)
+				if (!existence.exists) {
+					expect(path).toBeUndefined()
+					continue
+				}
+				expect(path).toBeDefined()
+				const route = path as number[]
+				expect(route[0]).toBe(from)
+				expect(route[route.length - 1]).toBe(to)
+				expect(route.length - 1).toBe(existence.shortestLength)
+				// Every consecutive pair is joined by a directed edge with capacity ≥ amount.
+				for (let i = 0; i + 1 < route.length; i++) {
+					expect(hasDirectedEdge(network, route[i], route[i + 1], amount)).toBe(true)
+				}
+			}
+		}
+	})
 })

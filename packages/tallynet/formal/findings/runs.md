@@ -776,3 +776,243 @@ Fresh starts (the 2026-12-11 checkpoints predate later `Local.tla` edits). Each 
 | `LocalMix4Ladder` (long run) | Same holding set as the 13.681 row | holds as far as searched | bounded (6 h BFS: clean through depth 15, 1.58 G gen / 238.3 M distinct, queue 148.4 M — checkpoint at `/var/tmp/tlc/oob-ladder4/`) |  |
 
 The queues still grow (none has peaked), so a complete search of any of these is out of reach on this box at these sizes.
+
+## [ballot-voting](ballot-voting.md) — voting in numbered ballots, safety (13.91)
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `BallotHonest` | 4 honest, Q = 3, MaxBallot = 2, leaderless: the full safety set under the deadline race alone | holds as far as searched | bounded (2 h BFS + recovery: clean through depth 33, 854.5 M gen / 128.0 M distinct at the cap, continued to 145.7 M distinct, queue still growing — checkpoint `states/26-12-17-16-40-44`) + simulation (depths 60/100, 15.3 M states, 0 violations) |  |
+| `scratch-BallotHonestFastCert` | A ballot-0 certificate really forms (the fast path) | fails — expected | witness found (simulation, 4.2 k states) |  |
+| `scratch-BallotHonestDivideYes` | Honest voters really divide at ballot 0 and a later ballot decides YES | fails — expected | witness found (simulation, 1.6 k states) |  |
+| `scratch-BallotHonestDivideNo` | Same division, a later ballot decides NO | fails — expected | witness found (simulation, 405 states) |  |
+| `scratch-BallotHonestDecidedUnseen` | A certificate coexists with an honest later vote the other way (C8/C9 decided-but-unseen) | fails — expected | witness found (simulation, 93 k states) |  |
+| `scratch-BallotHonestMaxUndecided` | The model really reaches MaxBallot undecided (model bound, not protocol stalemate) | fails — expected | witness found (simulation, 164 states) |  |
+| `scratch-BallotHonestYesThenNo` | Voted-yes-never-confirmed stays unlocked and votes no later | fails — expected | witness found (simulation, 211 states) |  |
+| `BallotLiar` | **Headline:** 3 honest + 1 liar, Q = 3, MaxBallot = 2, flooded vote+confirm menu: no split | holds | complete (35.6 M gen / 6.28 M distinct / depth 32, 23 min) |  |
+| `scratch-BallotLiarBothSides` | Real quorums count the liar on both sides | fails — expected | witness found (simulation, 18.4 k states) |  |
+| `scratch-BallotLiarUncounted` | A liar vote citing a missing quorum is left out (violated in the flooded init, by design) | fails — expected | witness found (initial state) |  |
+| `scratch-BallotLiarLateCount` | That vote starts to count the moment its cited quorum appears | fails — expected | witness found (simulation, 25 states) |  |
+| `BallotLiarProposer` | Proposer variant, liar proposes ballot 1, flooded full menu incl. lying proposals | holds as far as searched | bounded (checkpointed BFS + recovery: clean through depth 23, 47.0 M distinct, queue still growing — checkpoint `states/26-12-17-16-40-47`) + simulation (depths 60/80/120, 3.15 M states, 0 violations) |  |
+| `scratch-BallotProposerFollow` | An honest voter really follows a justified proposal | fails — expected | witness found (simulation, 9 states) |  |
+| `scratch-BallotProposerLockReject` | An honest voter really rejects a justified proposal over its lock | fails — expected | witness found (simulation, 182 states) |  |
+| `BallotDarkLiar` | 2 honest + 1 dark + 1 liar, Q = 3: safety with a silent voter | holds | complete (40.6 k gen / 11.8 k distinct / depth 22) |  |
+| `BallotOneShot` | MaxBallot = 0 control: the hardened one-vote rule | holds | complete (17.1 k / 2.6 k / depth 18) |  |
+| `scratch-BallotOneShotStalemate` | The voting-rules bound-3 honest stalemate state, in ballot terms | fails — expected | witness found (BFS, 10-step trace) |  |
+| `BallotThinQuorum` | Q = 2 of 3, 1 liar: quorums overlap in the liar only | fails — expected (Agreement, 8-step trace) | witness found (BFS, <1 s) |  |
+| `BallotTwoLiars` | Over budget (2 liars, Q = 3 of 4): the SURVIVING set — SplitAttributable + regressions | holds | complete (26.5 k / 6.8 k / depth 16) |  |
+| `scratch-BallotTwoLiarsSplit` | Agreement really fails over budget | fails — expected (8-step trace) | witness found (BFS, <1 s) |  |
+| `scratch-BallotTwoLiarsConfirms` | ConfirmsImplyQuorum over budget — ticket hypothesis said FAIL; it HOLDS (needs Byz < Q, not the split budget) | holds — hypothesis contradicted | complete (52.7 k / 13.4 k / depth 16) |  |
+| `BallotTwoLiarsNoDouble` | Liar menu without same-slot doubles: every split attributable through fault (b) only | holds | complete (5.7 k / 1.7 k / depth 15) |  |
+| `scratch-BallotTwoLiarsNoDoubleSplit` | The split with NO double signature anywhere | fails — expected (9-step trace) | witness found (BFS, <1 s) |  |
+| `scratch-BallotNoDoubleLockBreak` | A full split reached while no same-slot double exists (fault (b) the only proof) | fails — expected | witness found (BFS, <1 s) |  |
+| `BallotTwoLiarsUnchecked` | Fault-free menu, citation UNCHECKED: the split leaves no provable fault | fails — expected (SplitAttributable, 10-step trace) | witness found (BFS, <1 s) |  |
+| `scratch-BallotUncheckedSplit` | Agreement on the same carrier | fails — expected (9-step trace) | witness found (BFS, <1 s) |  |
+| `BallotTwoLiarsChecked` | Same menu, citation CHECKED: the liars cannot split | holds | complete (2.5 k / 822 / depth 14) |  |
+
+## [ballot-voting](ballot-voting.md) — voting in numbered ballots, liveness (13.92)
+
+Temporal configs run `SPECIFICATION LiveSpec` with `PROPERTY Terminates` (plus `EventuallyVoid` where
+noted); the `*Quiescent` configs check the equivalent invariant `QuiescentDecided` under `LiveReachSpec`
+(DAG + weak-fairness argument in `LiveBallot.tla`), and the probes also run under `LiveReachSpec`. A
+violation ends the search, so its counts are the exploration at the hit; "complete exploration" means the
+queue had emptied. No flood, no symmetry, no constraint in any live config.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `LiveBallotHonest` | Hypothesis 1: 4 honest, Q = 3, leaderless, SyncFrom = 1, MaxBallot = 2 — Terminates | holds (via the Quiescent row; the temporal SCC search was out of reach — stopped at 5.2 M distinct, depth 24, queue growing, ~85 min) | see next row |  |
+| `LiveBallotHonestQuiescent` | The same verdict as the invariant QuiescentDecided (+ TypeOK, SafetyAll, HonestNeverBreaksLock) | holds | complete (147.3 M gen / 23.27 M distinct / depth 42, 30 min 17 s, 12 workers) |  |
+| `scratch-LiveBallotHonestYes` / `HonestNo` | Each outcome really reached | fails — expected (both) | witnesses found (BFS, 23.6 k / 19.9 k distinct, 4 s) |  |
+| `scratch-LiveBallotHonestDivideYes` / `DivideNo` | Ballot 0 really divided, a later ballot decides — each way | fails — expected (both) | witnesses found (BFS, 6.14 M in 5 min 47 s / 666 k in 28 s) |  |
+| `LiveBallotDark` | Hypothesis 1: 3 honest + 1 dark — Terminates | holds | complete (348,691 / 78,275 / depth 32, 40 s) |  |
+| `scratch-LiveBallotDarkYes` / `DarkNo` / `DarkDivideNo` | Both outcomes + divide-then-void beside a dark voter | fails — expected (all) | witnesses found (BFS, 3.4–20 k, 7–8 s each) |  |
+| `LiveBallotLiarLeaderless` | Hypothesis 2: 3 honest + 1 liar, leaderless, staged 2-vote menu, MaxBallot = 2 — Terminates; LiarNoFault + AllLiarVotesCount alongside | fails — as hypothesised (28-state trace; invariants held) | temporal violation (2.80 M gen / 571.7 k distinct explored, 4 min 42 s) |  |
+| `LiveBallotLiarLeaderless3` | Same at MaxBallot = 3 (menu + one justified citing vote) | fails — as hypothesised (36-step witness; every liar vote counts, LiarNoFault held) | QuiescentDecided violation (11.84 M / 2.47 M explored to depth 37, 17 min 38 s); the temporal run was stopped as redundant at 2.1 M distinct |  |
+| `LiveBallotLiarProposer` | Hypothesis 3 as stated: proposer variant, liar proposes ballot 1, honest A ballot 2, MaxBallot = 2 — Terminates | fails — hypothesis REFUTED (the liar wastes the honest-proposer ballot; 28-step witness) | QuiescentDecided violation (24.5 M / 3.49 M explored, 5 min 22 s); temporal form agrees — Terminates violated, 29-state trace (25.9 M / 3.71 M explored, 55 min 13 s) |  |
+| `LiveBallotLiarProposer3` | Hypothesis 3 amended: MaxBallot = 3 — the ballot after the wasted one decides (named strategies) | holds | complete as QuiescentDecided (48.4 M / 7.19 M / depth 48, 11 min 34 s, 12 workers) |  |
+| `scratch-LiveBallotProposerYes` / `ProposerNo` / `ProposerDivideNo` | Both outcomes + divide-then-void beside the liar | fails — expected (all) | witnesses found (BFS, 28.0 k / 49.2 k / 576 k; 4–33 s) |  |
+| `scratch-LiveBallotProposerLiarLock` | An honest lock really forms in the liar-led ballot 1 while undecided | fails — expected | witness found (BFS, 21.6 k, 2 s) |  |
+| `scratch-LiveBallotProposerLockBreakBase` | **13.91 correction:** HonestNeverBreaksLock is FALSE in the proposer variant, under plain Spec | fails — refutes the 13.91 argued claim | witness found (simulation depth 60, 42.7 k states, 2 s) |  |
+| `LiveBallotDarkQuorum` | Hypothesis 4: 2 honest + 2 dark — Terminates | fails — expected (15-step stutter) | temporal violation (complete exploration, 1,502 / 605, 1 s) |  |
+| `LiveBallotLiarDark` | Hypothesis 4: 2 honest + 1 dark + 1 liar, proposer (dark proposes ballot 1): safe but never finishes | fails — expected (16-step stutter; safety invariants held) | temporal violation (10.7 k / 3.5 k explored, 5 s) |  |
+| `LiveBallotNoEvidence` | Hypothesis 5: EvidenceMay = FALSE, proposer variant — EventuallyVoid + Terminates | holds | complete (202,609 / 40,288 / depth 32, 85 s) |  |
+| `LiveBallotNeverTimely` | Hypothesis 6: no timely ballot (3 honest, MaxBallot = 1, shrunk twice from 4 honest / MaxBallot = 2) — Terminates | fails — expected (20-step stutter; safety invariants held) | temporal violation (complete exploration, 132,713 / 28,951, 24 s) |  |
+| `LiveBallotThree` | Hypothesis 7: the lift's own 3 participants, Q = 3, leaderless — Terminates + TypeOK, SafetyAll, HonestNeverBreaksLock | holds | complete (348,691 / 78,275 / depth 32, 44 s) |  |
+| `scratch-LiveBallotThreeFastYes` | Unanimous ballot 0 decides commit at once | fails — expected | witness found (BFS, 4.4 k, 3 s) |  |
+| `scratch-LiveBallotThreeDivideNo` | Divided ballot 0, a later ballot decides void | fails — expected | witness found (BFS, 18.3 k, 4 s) |  |
+| `LiveBallotThreeDark` | Hypothesis 7: one silent participant stalls the 3-of-3 lift | fails — expected (15-step stutter) | temporal violation (complete exploration, 1,502 / 605, 1 s) |  |
+| (13.91 regression re-runs) | `BallotDarkLiar`, `BallotOneShot`, `BallotTwoLiars`, `BallotTwoLiarsChecked`, `BallotTwoLiarsNoDouble`, `BallotThinQuorum` — Ballot.tla byte-identical | identical verdicts; identical state counts on the five holds; ThinQuorum still violates Agreement | complete, 2–22 s each |  |
+
+## [ballot-voting](ballot-voting.md) — a group of timekeepers (13.93)
+
+Half 1 re-reads `Ballot.tla`/`LiveBallot.tla` as timekeeping (yes = receipt, no = expired, evidence = the
+payee's commit) — both modules untouched. Half 2 adds the switch-gated untimed referee actions to
+`PayeeReferee.tla` (`UntimedRefOn`, FALSE by default); the `PayeeRefereeUntimed*` rows run
+`-config <cfg> PayeeReferee.tla`.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `TimekeeperLiar` | Half 1 headline: 3 honest timekeepers + 1 liar, Q = 3, proposer (liar proposes ballot 1), MaxBallot = 1, flooded full menu — Agreement, Validity, VoidHasCause | holds | complete (4.20 M gen / 581 k distinct / depth 23, 25 s, 12 workers) |  |
+| `TimekeeperTwoLiars` | Over budget: 2 honest + 2 liars, leaderless, MaxBallot = 1, flooded — both certificates form | fails — expected (Agreement, 8-step trace) | witness found (BFS, 2.3 k / 940, <1 s) |  |
+| `LiveTimekeeperDarkPayee` | Silent payee (EvidenceMay = FALSE) + 1 liar, proposer, SyncFrom = 1 — EventuallyVoid + Terminates (+ TypeOK, SafetyAll) | holds | complete, temporal (202,609 / 40,288 / depth 32, 20 s) |  |
+| `LiveTimekeeperDark` | 3 honest + 1 dark timekeeper as ballot-1 proposer, SyncFrom = 1 — Terminates (+ TypeOK, SafetyAll) | holds | complete, temporal (208,024 / 44,528 / depth 33, 11 s) |  |
+| `PayeeRefereeUntimed` | Half 2: untimed single-answer honest referee (UntimedRefOn) — the full § 13.4891 honest holding set + PayeeNeverShortOnGoodLift (ticket predicted that one fails; it holds — see the divergence note) | holds as far as searched | bounded (276.1 M / 53.9 M, depth-17 frontier, 8.5 min, 12 workers) + sim (43.2 M states) |  |
+| `scratch-PayeeRefereeUntimedExpiredStep` | An expired really SIGNED before the deadline (action property) | fails — expected | witness found (BFS, 27 / 24, depth 3, <1 s) |  |
+| `scratch-PayeeRefereeUntimedReceiptStep` | A receipt really SIGNED at/after the deadline (Expire = 0 override; the late-forming certificate) | fails — expected (15-state trace ending in SignReceiptUntimed) | witness found (BFS, 191.3 M / 38.0 M, depth 15, 4.5 min, 12 workers) |  |
+| `scratch-PayeeRefereeUntimedFullUnwind` | The full expired unwind really runs untimed | fails — expected (ProbeNoFullExpiredUnwind) | witness found (-simulate, 276 k states) |  |
+| `scratch-PayeeRefereeUntimedEarlyForfeit` | THE REMAINING PRICE: payee tally committed AND reversed at now < Expire, everyone honest | fails — expected (ProbeNoEarlyExpiredForfeit, 40-state trace at now = 0) | witness found (-simulate, 893 k states) |  |
+| (byte-identity gate) | `scratch-PayeeReferee{Expired,Reversal}Probe` single-worker at HEAD and after the edit | identical counts both sides (40 / 30 depth 3; 231 / 132 depth 4 — equal to the 13.61 record) | single-worker BFS ×4 |  |
+| (13.93 regression re-runs) | `PayeeReferee`, `PayeeRefereeAbuse`, `scratch-PayeeRefereePinned` after the edit | no violation, verdicts unchanged | bounded chunks ~2.5 min, 12 workers (56.3 M / 12.4 M d15; 56.6 M / 11.7 M d14; 91.2 M / 18.5 M d16) |  |
+## [ballot-voting](ballot-voting.md) — exculpation clause for the lock-break fault (13.96)
+
+`LockBreak` in `Ballot.tla` is amended: the raw 13.91 pair (kept as `RawLockBreak`) is a fault only when
+not exculpated by the voter's own quorum-backed re-lock confirm (`ExculpatedBreak`). New invariants
+`HonestNeverFaulted`, `SplitAttributableToLiar`, probe `ProbeNoHonestRawLockBreak`. `SafetyAll` is
+structurally unchanged (its split conjunct is vacuous within budget), so recorded `SafetyAll` verdicts
+stand; the `MaxBallot = 2` long carriers (`BallotLiar`, `BallotLiarProposer`) were not re-run — within
+budget the amendment is unreachable there (dependency argument in the findings). No `Timekeeper*` verdict
+changes (invariant lists inspected; none checks the split conjunct over budget).
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `BallotLiarProposerOne` | **The cure (complete):** BallotLiarProposer shrunk to MaxBallot = 1 (liar proposes ballot 1, flooded full menu) — TypeOK, SafetyAll, HonestNeverFaulted, SplitAttributableToLiar | holds | complete (4.20 M gen / 581 k distinct / depth 23, 2 min 7 s — state counts byte-match `TimekeeperLiar`, the same carrier) |  |
+| `scratch-BallotProposerExculpated` | Non-vacuity: an HONEST voter really reaches the raw lock-break pair (so the clause clears a real state) | fails — expected (ProbeNoHonestRawLockBreak, 17-step trace: confirm yes(0), re-lock confirm no(1), follow (no, −1)) | witness found (BFS, 1.62 M / 287 k, 25 s) |  |
+| `BallotTwoLiars` (13.96 set) | Over budget, full flooded menus: surviving set now incl. SplitAttributableToLiar, HonestNeverBreaksLock → HonestNeverFaulted | holds | complete (26.5 k / 6.8 k / depth 16 — counts identical to the 13.91 record; pure invariant swap) |  |
+| `BallotTwoLiarsNoDouble` (13.96 set) | Over budget, no-double menu: must-pass set is HonestNeverFaulted + regressions — **SplitAttributable removed** (its 13.91 "through fault (b) only" thesis is refuted; next row) | holds | complete (5.7 k / 1.7 k / depth 15 — counts identical to the 13.91 record) |  |
+| `scratch-BallotNoDoubleLaunder` | **The launder:** under the honest-safe predicate the liars exculpate their own lock breaks with the real ballot-1 quorum — a split with NO unexculpated fault anywhere | fails — expected (SplitAttributable, 9-step trace) | witness found (BFS, 1.3 k / 500, <1 s) |  |
+| `LiveBallotLiarProposer` (+ HonestNeverFaulted) | The exact carrier that refuted HonestNeverBreaksLock (13.92) now passes the amended invariant | holds over the explored space (the run ends at the recorded, expected QuiescentDecided refutation — not a fault accusation) | model-checking via the Quiescent form: invariant checked on all states to the hit (23.9 M gen / 3.41 M distinct, 3 min 13 s, 12 workers); the temporal form (55 min on record) was time-capped undecided at ~18 min / 15.5 M gen / 2.18 M distinct, no violation |  |
+| `scratch-LiveBallotProposerLockBreakBase` (repointed) | The 13.92 witness under its 13.96 name: the honest RAW pair, now exculpated rather than a fault — ProbeNoHonestRawLockBreak | fails — expected | witness found (simulation depth 60, 63.5 k states, 1 s) |  |
+| (13.96 regression re-runs) | `BallotDarkLiar`, `BallotOneShot`, `BallotTwoLiarsChecked` (their lists still name `HonestNeverBreaksLock`, now the amended predicate), `BallotTwoLiarsUnchecked` | three holds with state counts byte-identical to the records; Unchecked still fails SplitAttributable — expected (9-step trace, one step earlier than the recorded 10: the weaker predicate exculpates sooner) | complete / witness, 1–7 s each |  |
+
+## [ballot-voting](ballot-voting.md) — certificate-gated balance, design (c) (13.98)
+
+`GatedBalance.tla` (new, `EXTENDS Recovery`): the balance layer for "payee decides, certificate-gated".
+The group's receipt/expired certificate is an abstract oracle (two monotone god's-eye booleans justified by
+`Ballot.tla`'s `Validity`/`Agreement`/`ConfirmsImplyQuorum`); `edge` is written only by the gated
+`GatedCommit`/`GatedRelease` (base `Finalize`/`Refinalize` not in `GBNext`); `RecoveryEnabled = FALSE`
+(no reversal layer).  Every row runs `-config <cfg> GatedBalance.tla`.  All runs TLC 2026-12-19, 8 workers
+(headline BFS leg 4), local-disk `-metadir`.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `GatedWithinBudget` | THE HEADLINE: everyone honest, within the liar budget (Agreement kept) — NoHonestShortGated, NoValueWithoutReceived, NoReleaseWithoutExpired, AgreementGated, UniformSettlement, NoForfeit, GeometryInvGB, TypeInvariantGB; PROPERTIES MonotoneGB, RecoveryStable | holds as far as searched | bounded (BFS 432.3 M gen / 59.5 M distinct, depth-24 frontier, 23 min) + sim (-depth 80, 167.5 M states, 18 min, 0 violations) + argued (uniformity induction, findings); **complete finish deferred to a human/CI batch run** |  |
+| `GatedOverBudget` | Two liars of four (OverBudget): NoHonestShortGated — the priced split | fails — expected (16-step trace: {A,B} void beside {B,C}/{C,D} commit; Bal A 0, B −1, C 0, D +1 — one unit honest→honest across the seam) | witness found (BFS 5.80 M / 1.13 M, 16 s) |  |
+| `GatedSilentPayee` | Byzantine = {D} (silent payee — GBNext has no byzantine action): all-void, nobody short; ProbeNoReceived + ProbeNoCommitValue must HOLD (CertReceived never fires) | holds | complete (5.26 M / 626 k / depth 29, 15 s) |  |
+| `scratch-GatedPinned` | Add-a-variable regression: OracleOn off — ProbeNoReceived, ProbeNoExpired, ProbeNoCommitValue, ProbeNoRelease, GeometryInvGB all HOLD; MonotoneGB, RecoveryStable | holds | complete (324.4 M / 35.3 M / depth 40, 17 min 43 s) |  |
+| `scratch-GatedOverBudgetGates` | Over budget, the gates still hold: NoValueWithoutReceived, NoReleaseWithoutExpired (+ TypeInvariantGB, GeometryInvGB; MonotoneGB, RecoveryStable) | holds as far as searched | bounded (BFS 294.4 M gen / 42.8 M distinct, depth-23 frontier, 20 min) + sim (-depth 80, 124.2 M states, 16 min, 0 violations) |  |
+| `scratch-GatedOverBudgetAgreement` | Over budget: both certificates really form | fails — expected (AgreementGated, 14-step) | witness found (BFS 1.35 M / 286 k, 5 s) |  |
+| `scratch-GatedOverBudgetUniform` | Over budget: a fully-settled lift whose tallies disagree | fails — expected (UniformSettlement, 16-step) | witness found (BFS 5.93 M / 1.16 M, 15 s) |  |
+| `scratch-GatedOverBudgetMixed` | Over budget: the mixed terminal really reached | fails — expected (ProbeNoMixed, 16-step) | witness found (BFS 5.78 M / 1.13 M, 15 s) |  |
+| `scratch-GatedReceivedProbe` | A received certificate really forms | fails — expected (ProbeNoReceived, 13-step) | witness found (BFS 639 k / 148 k, 3 s) |  |
+| `scratch-GatedExpiredProbe` | An expired certificate really forms (instantly — the degenerate timing) | fails — expected (ProbeNoExpired, 2-step) | witness found (BFS 51 / 42, <1 s) |  |
+| `scratch-GatedCommitValueProbe` | Value really flows behind a received certificate | fails — expected (ProbeNoCommitValue, 14-step) | witness found (BFS 1.25 M / 281 k, 5 s) |  |
+| `scratch-GatedReleaseProbe` | Credit really releases behind an expired certificate | fails — expected (ProbeNoRelease, 3-step) | witness found (BFS 350 / 205, <1 s) |  |
+| `scratch-GatedAllCommitProbe` | The full PAID terminal really reached (every tally committed — NoForfeit's antecedent) | fails — expected (ProbeNoAllCommit, 15-step) | witness found (BFS 2.05 M / 448 k, 6 s) |  |
+| `scratch-GatedLateCommit` | THE (c)-vs-(b) CONTRAST: expired first, the payee commits anyway — all-void walk-away, every balance 0, no forfeit | fails — expected (ProbeNoLateCommitWalkAway, 15-step: CertExpired at step 7, the payee's C at step 15) | witness found (BFS 2.54 M / 544 k, 8 s) |  |
+
+## [ballot-voting](ballot-voting.md) — leaderless raw attribution (13.99)
+
+The leaderless variant keeps the UNAMENDED lock-break fault (`RawLockBreak`, the pre-13.96 `LockBreak`):
+honest voters structurally never produce the raw pair when `UseProposer = FALSE` (every honest later vote is
+`VoteLater`, which cites `seenB >= lockB`), so it stays honest-safe AND catches the launder the 13.96
+exculpation clause admits. New invariants `HonestNeverRawLockBreak`, `SplitAttributableRaw`,
+`SplitAttributableToLiarRaw` and probe `ProbeNoLiarRawAtSplit` in `Ballot.tla` (additive — no recorded
+verdict or state count changed). All runs TLC 2026-12-19, 4 workers, `-deadlock`.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `BallotLiarOne` | **The cheapest complete 3-active-honest carrier:** BallotLiar at MaxBallot = 1 (3 honest + 1 liar, Q = 3, leaderless, flooded vote+confirm menu, symmetry {A,B,C}) — TypeOK, SafetyAll, HonestNeverRawLockBreak | holds | complete (295,933 gen / 56,003 distinct / depth 23, 6 s) |  |
+| `BallotTwoLiars` (13.99 set) | Over budget, full flooded menus: + HonestNeverRawLockBreak, SplitAttributableRaw, SplitAttributableToLiarRaw (all existing kept) | holds | complete (26,515 / 6,757 / depth 16, 4 s — counts byte-identical to the 13.91/13.96 record; pure invariant addition) |  |
+| `BallotTwoLiarsNoDouble` (13.99 set) | **The headline:** over budget, no-double menu — SplitAttributableRaw + SplitAttributableToLiarRaw (the attribution the 13.96 launder defeated under the amended predicate) + HonestNeverRawLockBreak + regressions | holds | complete (5,743 / 1,657 / depth 15, 1 s — counts byte-identical to the record) |  |
+| `BallotDarkLiar` (13.99 set) | The raised bound MaxBallot = 2 (2 active honest + 1 dark + 1 liar): + HonestNeverRawLockBreak | holds | complete (40,563 / 11,753 / depth 22, 6 s — counts byte-identical to the record) |  |
+| `scratch-BallotNoDoubleRawFault` | At a no-double split, some liar's raw lock-break pair really is present (the mirror of scratch-BallotNoDoubleLaunder) | fails — expected (ProbeNoLiarRawAtSplit, 9-step: yes cert ballot 0 {B,C,D}, no cert ballot 1 {A,C,D}; liars C, D each hold confirm(0,yes) + vote(1,no,−1)) | witness found (BFS 1,545 / 568, 1 s) |  |
+| `BallotLiar` + `HonestNeverRawLockBreak` (MaxBallot = 2, 3 active honest) | **Deferred (not agent-runnable, ~23 min):** the flip-flop bound at three active honest — add `HonestNeverRawLockBreak` to `BallotLiar.cfg` INVARIANTS, then `./bin/tlc BallotLiar.tla` | deferred — argued bound-independent (structural) + carried by `BallotDarkLiar` (complete MaxBallot = 2, 2 honest) and `BallotLiarOne` (complete 3 honest, MaxBallot = 1) | human/CI batch run; expected no violation at the recorded 35.6 M gen / 6.28 M distinct / depth 32 |  |
+
+## [ballot-voting](ballot-voting.md) — nominator liability, the liability chit (13.991.2)
+
+`GatedLiability.tla` (new, `EXTENDS GatedBalance`): the guarantee chain as a monotone per-tally liability chit
+(`liab` — Recovery's `recov` construction, direction swapped: a settled-short honest giver zeroes its own
+committed giving tally, waving the −1 proposer-ward) plus the leaderless recovery leg (`vrecov`, one unit
+V → D on the nominator↔voter tally, gated on `Attributable` ≈ `SplitAttributableToLiarRaw`).  The voter V is a
+value-layer counterparty only (not in `Voters` — the oracle already abstracts the panel's voting).  Every row
+runs `-config <cfg> GatedLiability.tla`.  All runs TLC 2026-12-19, 4 workers (`./bin/tlc` default), `-deadlock`,
+local-disk `-metadir`.  The three headline configs and the pinned regression are bounded BFS + simulation —
+the same deferral as `GatedWithinBudget` / `scratch-GatedOverBudgetGates` — **complete finishes deferred to a
+human/CI batch run.**
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `GatedLiabilityWithinBudget` | Budget kept, bond DORMANT: LiabilityDormant + the full GatedWithinBudget set (gates, AgreementGated, UniformSettlement, NoHonestShortGated, NoForfeit, GeometryInvGB) + NoHonestShortLiable, LiabilityWithinCap, NominatorNeverAhead, LiabJustified, VRecovJustified; PROPERTIES MonotoneGL, MonotoneGB, RecoveryStable | holds as far as searched | bounded (BFS 139.2 M gen / 22.0 M distinct, depth-21 frontier, 7.5 min) + sim (-depth 80, 48.3 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `GatedLiabilityProposer` | **THE HEADLINE (question 2):** over budget, split laundered (Attributable off) — NoHonestShortLiable (the chain repairs the GatedOverBudget seam), NominatorBearsResidual (exactly one unit), LiabilityWithinCap, NominatorNeverAhead, both gates, LiabJustified, VRecovJustified | holds as far as searched | bounded (BFS 141.8 M gen / 22.1 M distinct, depth-21 frontier, 7.5 min) + sim (-depth 80, 24.4 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `GatedLiabilityLeaderless` | Over budget + Attributable (SplitAttributableToLiarRaw's variant): CheatRecovered (nominator whole, V at −1) + the whole proposer set | holds as far as searched | bounded (BFS 119.4 M gen / 18.8 M distinct, depth-21 frontier, 7.5 min) + sim (-depth 80, 30.3 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `scratch-GatedLiabilityPinned` | Add-a-variable regression: LiabilityOn off over budget — LiabilityDormant, GeometryInvGB, TypeInvariantGL HOLD; MonotoneGL, MonotoneGB, RecoveryStable — every wrapped action pins liab AND vrecov | holds as far as searched | bounded (BFS 215.2 M gen / 32.1 M distinct, depth-22 frontier, 7.5 min) + sim (-depth 80, 91.3 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `scratch-GatedLiabilityChargedProbe` | The liability chit really fires over budget | fails — expected (ProbeNoLiabilityCharged, 17-step) | witness found (BFS 11.06 M / 2.06 M, 25 s) |  |
+| `scratch-GatedLiabilityResidualProbe` | The fully-CHARGED terminal really reached — NominatorBearsResidual's exact antecedent (trace: void/void/commit, liab on {C,D}; balances A 0, B 0, C 0, D 0 against intended +1 — the nominator one unit short) | fails — expected (ProbeNoChargedTerminal, 17-step) | witness found (BFS 10.83 M / 2.03 M, 17 s) |  |
+| `scratch-GatedLiabilityRecoveryProbe` | The nominator → voter recovery leg really fires (Attributable on) | fails — expected (ProbeNoVoterRecovery, 18-step) | witness found (BFS 22.19 M / 3.95 M, 36 s) |  |
+| `scratch-GatedLiabilityRecoveredProbe` | The RECOVERED terminal really reached — CheatRecovered's exact antecedent (nominator whole, V at −1) | fails — expected (ProbeNoRecoveredTerminal, 18-step) | witness found (BFS 22.45 M / 4.00 M, 34 s) |  |
+| `scratch-GatedLiabilityMixedProbe` | The mixed terminal still reachable UNDER the liability layer (inherited ProbeNoMixed re-run on this module) | fails — expected (ProbeNoMixed, 16-step) | witness found (BFS 5.45 M / 1.07 M, 16 s) |  |
+| `scratch-GatedLiabilityAllCommitProbe` | The full PAID terminal still reachable within budget under the layer (inherited ProbeNoAllCommit) | fails — expected (ProbeNoAllCommit, 15-step) | witness found (BFS 2.84 M / 601 k, 5 s) |  |
+| `scratch-GatedLiabilityWaveProbe` (added 13.991.2 review) | The charge WAVES more than one hop — liab on both {B,C} and {C,D} at once (B charges, the now-short C charges, D bears); trace: void/commit/commit, balances A 0, B 0, C 0, D 0 vs intended +1. The single-chit probes only show a charge firing; this shows it waving | fails — expected (ProbeNoTwoHopWave, 18-step) | witness found (BFS 22.18 M / 3.95 M, 76 s) |  |
+
+## tallysim voter-set-acceptance sweep — nomination-backed reading (13.991.3)
+
+Not a TLC run — the oracle-tier network-shape sweep in `packages/tallysim/experiments/voter-set-acceptance/`,
+indexed here because it supplies the availability evidence for nominator liability (parent **question 5**). A
+fifth trust reading, `nomination-backed`, was added to the acceptance engine (`src/voter-set/{trust,acceptance,
+runner}.ts`) and to all seven committed specs, then the sweep was regenerated. Under it a party accepts any voter
+the route's proposer bonds for (its own tally partners), so acceptance turns on the proposer's degree, not on
+every party's neighbourhood — no hubs, no route-length cliff. The committed artifact grew from **22,032 to 23,256
+records** (228 per cell × seed; `nomination-backed` adds 12 = 4 rules × 3 tests, no fraction ladder); the four
+earlier readings' records are byte-identical to before. Headline: `3-of-4`/split acceptance 0.74 overall and
+0.67 at six parties (where `partners-of-partners` is already 0), with the lowest top-voter share of any reading
+(0.09–0.17 vs the hub tier's 1.00). Full tables and the payee-vs-payer endpoint note are in the experiment's
+[README](../../../tallysim/experiments/voter-set-acceptance/README.md) § *Finding*.
+
+## [ballot-voting](ballot-voting.md) — nominator stall bond (13.992.2)
+
+`GatedStall.tla` (new, `EXTENDS GatedLiability`): the stall bond of § 13.992 — a bounded logical clock (every
+config sets `TimeLimit <- Dl` = 2 ticks, re-enabling the inherited `Tick` that `TimeLimitValue = 0` kept dead
+since 13.98), the dark-quorum stall oracle (`PanelDark`: two dark voters of four, no quorum on either side,
+NEITHER certificate can ever assemble — `LiveBallotDarkQuorum` imported as a switch, the `OverBudget`
+precedent), the additive stall-compensation chit `sliab` (a monotone accrued *amount* per route tally, inward
+party → outward party; each under-compensated honest non-proposer raises its own inward tally toward
+`rate × Dl`) and the monotone per-party H1 unreserve flag `unreserved`.  Every row runs
+`-config <cfg> GatedStall.tla`.  All runs TLC 2026-12-21, 4 workers (`./bin/tlc` default), `-deadlock`,
+local-disk `-metadir`.  The two holding configs and the pinned regression are bounded BFS + simulation — the
+same deferral as every large `Gated*` run — **complete finishes deferred to a human/CI batch run.**  Half B of
+13.992.2 (which variant can stall, within/over budget) adds **no new runs**: it is the argued join over the
+existing 13.92 rows (`LiveBallotDarkQuorum`, `LiveBallotLiarLeaderless`, `LiveBallotLiarProposer`) in
+[ballot-voting.md](ballot-voting.md) § 13.992.2.
+
+| Config | Checks | Result | Search | Also used in |
+|---|---|---|---|---|
+| `GatedStallDormant` | Within budget, oracle live, CLOCK LIVE: StallDormant (no charge, no unreserve — the bond is a standing promise, not a per-lift fee) + the full inherited GatedLiabilityWithinBudget set under the re-enabled clock + StallWithinCap, StallProposerNeverAhead, SliabJustified, UnreservedJustified, StallSplitDisjoint; PROPERTIES MonotoneStall, MonotoneGL, MonotoneGB, RecoveryStable | holds as far as searched | bounded (BFS 127.5 M gen / 20.5 M distinct, depth-20 frontier, 9 min) + sim (-depth 80, 28.1 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `GatedStallProposer` | **THE HEADLINE (Q1–Q3):** PanelDark (the dark-quorum stall — neither certificate, nothing settles) — ProposerBearsStall (D out exactly rate × Dl × (L−1) at the claims-run terminal), NoPartyUncompensatedStall (everyone else made whole for its own window), StallWithinCap, StallProposerNeverAhead, SliabJustified, UnreservedJustified, StallSplitDisjoint, LiabilityDormant (the SPLIT bond stays dormant in a stall), both gates, AgreementGated | holds as far as searched | bounded (BFS 206.9 M gen / 31.5 M distinct, depth-19 frontier, 9 min) + sim (-depth 80, 26.6 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `scratch-GatedStallPinned` | Add-a-variable regression: StallOn off over the LEADERLESS over-budget base (OverBudget + Attributable on, clock live) — StallDormant, GeometryInvGB, TypeInvariantGS HOLD; MonotoneStall, MonotoneGL, MonotoneGB, RecoveryStable — every wrapped action (LiabCharge and VoterRecover included) pins unreserved AND sliab | holds as far as searched | bounded (BFS 241.5 M gen / 36.3 M distinct, depth-21 frontier, 9.5 min) + sim (-depth 80, 56.0 M states, 5.5 min, 0 violations); **complete finish deferred to CI** |  |
+| `scratch-GatedStallFiresProbe` | The stall chit really fires — the neither-certificate stall terminal is genuinely reachable | fails — expected (ProbeNoStallCharge, 4-step: Tick, Tick, StallCharge(A)) | witness found (BFS 755 / 362, <1 s) |  |
+| `scratch-GatedStallWaveProbe` | The charge WAVES more than one hop and ACCUMULATES — sliab on adjacent tallies {B,C} = 1 < {C,D} = 2, the inner strictly larger (the additive wave, § 13.992's central claim; the split bond's cancelling wave could never show it) | fails — expected (ProbeNoStallWave, 6-step) | witness found (BFS 9,533 / 3,459, <1 s) |  |
+| `scratch-GatedStallUnreserveProbe` | A party really unreserves at the deadline (the H1 flag is reachable, not decoration) | fails — expected (ProbeNoUnreserve, 4-step) | witness found (BFS 843 / 390, <1 s) |  |
+| `scratch-GatedStallResidualProbe` | The fully-charged stall terminal really reached — ProposerBearsStall's exact antecedent (trace: sliab = (2, 4, 6) = (Dl, 2Dl, 3Dl), every tally still PENDING — a stall settles nothing; StallBal A +2, B +2, C +2, D −6 = −(rate × Dl × 3)) | fails — expected (ProbeNoStallSettledTerminal, 15-step) | witness found (BFS 34.88 M / 5.80 M, 37 s) |  |
+| `scratch-GatedStallEarlyCertProbe` | A certificate really can form BEFORE the deadline under the live clock (StallDormant's non-vacuity branch in the dormant config) | fails — expected (ProbeNoEarlyCertificate, 2-step: CertExpired at now 0 — the degenerate timing) | witness found (BFS 24 / 21, <1 s) |  |
+| `scratch-GatedStallMixedProbe` | The two-LIAR mixed terminal (one tally committed beside one voided) still reachable UNDER the stall layer and the live clock — the inherited ProbeNoMixed re-run on this module (PanelDark off, OverBudget on) | fails — expected (ProbeNoMixed, 16-step) | witness found (BFS 11.00 M / 2.02 M, 12 s) |  |
+
+## tallysim voter-set-acceptance sweep — nomination-backed-no-stall-bond re-read (13.992.3)
+
+Not a TLC run — the same oracle-tier network-shape sweep in `packages/tallysim/experiments/voter-set-acceptance/`
+as § 13.991.3, re-read to supply the **availability evidence for the stall bond** (§ 13.992, the *Availability*
+open question handed to 13.992.3 in [ballot-voting.md](ballot-voting.md)). The existing `nomination-backed`
+reading already counted a bonded voter as trusted for the `stall` test — it *assumed* a stall bond. The stall
+bond is now designed and model-checked (§ 13.992.2 above), and the chosen design **bonds stalls**, so
+`nomination-backed`'s stall column is the reading the design supports: `3-of-4`/stall **0.736** (identical to its
+split column; `single-referee` and `all-participants` 1.000, `5-of-7` 0.401), unchanged from 13.991.3 and now
+confirmed as a measured figure rather than an assumption.
+
+A sixth trust reading, `nomination-backed-no-stall-bond`, was added as the **counterfactual**: identical panel
+and identical `c7`/`split`, but the `stall` test is judged by each party's own `partners` set over the proposer's
+panel (no bond to lean on). Its stall column **collapses** — `3-of-4`/stall falls from 0.736 to **0.002**,
+`single-referee` to 0.052, `5-of-7` to 0.001, and `all-participants` to **0.023**, which reproduces
+`partners`/`all-participants`/stall to the record (146 / 6445, the consistency check). So the stall bond is
+essentially the *entire* reason group voting stays available against a stall; the split bond alone would leave it
+at the 0.002 floor. The committed artifact grew from **23,256 to 24,480 records** (240 per cell × seed; the new
+reading adds 12 = 4 rules × 3 tests, no fraction ladder); every earlier record — the four original readings and
+`nomination-backed` — is **byte-identical** to before (purely additive). Full tables (Table 5 and the new Table
+5a) are in the experiment's [README](../../../tallysim/experiments/voter-set-acceptance/README.md) § *Finding*.
