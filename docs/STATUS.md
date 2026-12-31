@@ -93,8 +93,8 @@ reading units, room, rates and prices, invoices, the binding). Done: `runStep`, 
 `startReverseFor`, the spread port and `tallynet/terms` moved or built in TallyNet; taleus-core on them.
 - [x] tallysim's record-medium fast entity on `tallynet/terms` (b5a5838f): same routes and commits as
   before, fast and real identical payment by payment.
-- [ ] tallysim: fee and unit knobs for scenarios (per-entity trading variables, a unit model for networks),
-  and driving the search from both ends on the record medium.
+- [ ] tallysim: fee and unit knobs for scenarios (per-entity trading variables, a unit model for networks):
+  deferred (developer, 2026-12-30).
 
 **Taleus design questions open** (developer):
 - [x] **Fees** (2026-12-30), as MyCHIPs `learn-lift.md` § Lift Costing and its figure state them, and as
@@ -158,8 +158,14 @@ Plan (in order; lift code runs in-process until Sereus's sandbox exists):
     scenarios and World faults (refused by the capability gate), and the experiments that ran them on
     the real entity (`late-commit-rate`'s dark-party / tail specs, `trading-year`, `farm-demo`, which
     now refuse; the message-medium entity cross-check and real-entity-scale, deleted).
-  - [ ] Record medium, later: drive the reverse search; profile the real entity (~490 s a 30-entity
-    run); a shallow-first searcher policy; fault models as tally behaviour; World/MCP and viewer.
+  - [x] Record medium repaired (2026-12-30, merges ce18e94a, eb4d3010): two-ended search as a scenario
+    knob (`search.ends`, `search.spread`) with its experiment; bad actors (refuser, non-relayer, silent,
+    deadbeat) as tally behaviour for both entities, with theirs; World, MCP server and `world` CLI on
+    the record medium; no reliance on TallyNet's recovery loop; fast and real agree throughout. The
+    inventory of analysis surfaces per medium is in tallysim `docs/design.md` § Record medium.
+  - [ ] Record medium, still: viewer (record trace events), trading run, trace recorder, late-commit
+    analyses, `entity-scale` over the record host, `vote-void` and late-starting behaviour faults;
+    profile the real entity.
 - [ ] **4. A lift through the tallies:**
   - [x] Three parties over two real-schema tallies, a hand-built route, payee-decides, every step on a
     fresh node (2026-12-25; `taleus-core` `lifts/tallies.test.ts`). What a party's node would send to a
