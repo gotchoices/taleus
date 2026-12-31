@@ -2114,9 +2114,34 @@ message medium's metrics: `messages` = route queries recorded, `nodesTouched` = 
 first complete route and the search's last step; no prune reason is traced. The consensus sweep needs
 `consensus.path: 'settlement'` and a rule set (the record medium runs no legacy voting) and reads each lift exactly
 as the settlement path does — `analyzeLift` over the settlement node's own trace events, verdicts summed into the
-`settlement` block. One host and population persist for the run, so balances carry from lift to lift. The trading
-run, the late-commit sweep, the trace recorder, the World (so the MCP server) and the viewer stay on the message
-medium; the first four refuse a record scenario by name (`assertLegacyConsensusPath`).
+`settlement` block. One host and population persist for the run, so balances carry from lift to lift. The World (and so
+the MCP server and the `world` CLI) runs the record medium command by command (§ *Control — on the record medium*).
+
+**Analysis surfaces on each medium.**
+
+| surface | message medium | record medium | what the record medium would need |
+|---|---|---|---|
+| `route-existence` / `sweep` CLI (the oracle) | — (no protocol) | — (no protocol) | nothing: it measures the network, not a medium |
+| discovery sweep: `simulate` CLI, `found-vs-oracle` | yes | yes (`--medium record`; a spec with a round `budget` is refused — the latency sweep sets one) | — |
+| `entity-scale` (discovery timing harness) | yes | no | the same harness over `buildRecordHost` / `RecordHost.search` |
+| `two-ended-search` | no (TallyNet's message search has one end) | yes | — |
+| consensus sweep: `consensus` CLI, `settlement-smoke`, the settlement path of `commit-vs-found` | yes | yes (`consensus.path: 'settlement'`) | — |
+| `commit-vs-found` as checked in (legacy voting) | yes | no | nothing: it measures the legacy voter engine |
+| bad actors (`record-bad-actors`; the consensus fractions) | refused (no entity answers them) | yes: refuser, non-relayer, silent after promise, deadbeat | — |
+| voter knobs (nomination, well-known, stacked voters, consensus method, contact points) | the legacy voter engine only | no | nothing: the record medium's rule sets decide on the payee's vote |
+| late-commit sweep: `late-commit` CLI, `late-commit-rate` | yes | no | nothing: it times the legacy commit push to each voter seat; on records a member learns the outcome when the tally it shares carries it, which the consensus sweep's `cooperatingCompletion` and the tallies' `held` verdicts measure |
+| trading run: `trade` CLI, `trading-year`, `farm-demo` | yes (cooperative; bad actors refused) | no | a long-run driver over a persistent record host: its direct settles, clearing loops and call-due as records on the tallies (`TallyStore.settle` has no record form yet) |
+| trace recorder: `trace` CLI, `simulate --trace` | yes | no | record-medium trace events (below) |
+| World / MCP server / `world` CLI | yes | yes (`medium: 'record'`; § *Control — on the record medium*) | `vote-void` and late behaviour faults |
+| viewer | yes | no | record-medium trace events and a view of records arriving along tallies (below) |
+| fast-vs-real cross-check (`record-cross-check.test.ts`) | — (the real entity is record-only) | yes | — |
+
+The trace format and the viewer are built on message-medium events (queries sent, rounds, the settlement facts pushed).
+To record and animate a record-medium run they would need the record host to trace each record made
+(`{ tally, kind: query | reverse | answer | lift, from, to, at }`) and each step a party takes, the trace header to
+name the lift's route and its members' keys as the consensus header does (`TraceLiftEntry` already carries them), and a
+viewer layer that draws a record arriving along its tally rather than a round of messages; the search's two ends
+would show as two fronts meeting.
 
 **Measured** (8-core machine; the specs are the checked-in ones with `medium` switched):
 
@@ -2630,14 +2655,15 @@ A client can break the current attempt on purpose and watch the outcome change. 
   `{ entity }` for an entity-targeted kind or `{ tally }` for a link-targeted one. `fromTime` is the simulated
   time (ms) the fault becomes active, or `'atCursor'` — resolved **at inject time** to the cursor event's time
   (`this.trace[this.cursor]?.time ?? 0`) and the **resolved number** stored, so replay never depends on where
-  the cursor sat. The seven kinds:
+  the cursor sat. The kinds (the record medium's are in § *Control — on the record medium*):
   - **Link faults** — `offline` (an entity's both incident links drop → a sleeping node), `cut-link` (one
     tally's link drops), `slow` (an entity's both links carry a late latency), `slow-link` (one tally's link
     slows). `SLOW_LATENCY_MS` (120 000 ms) exceeds a discovery round budget but stays under the 600 000 ms lift
     TTL, so a slow *interior* hop breaks route-finding while a slow link degrades delivery without expiring it.
   - **Behaviour faults** — `refuse` (the entity signs `NP` from `fromTime`, so a lift through it voids with
     reason `refused-promise`), `vote-void` (the entity, as a voter, casts `NC`), `non-relay` (the entity
-    promises but drops every commit-phase record it would forward).
+    promises but drops every commit-phase record it would forward); `silent` and `deadbeat` run on the record
+    medium only.
 - **`removeFault`** `{ faultId }` — drop that fault and re-run. An unknown id fails (`ok: false`, "no such fault").
 
 **A fault is not applied to a paused engine — it re-runs the attempt.** The simulator is deterministic, so every
@@ -2663,6 +2689,25 @@ deadline-votes `NC` ⇒ `void` / `voted-no-commit` (not a permanent `pending`). 
 arrives, or that lands off the taken route, re-runs byte-identically to no fault. If a re-run after an inject
 shrinks the plan set below a caller's explicit `planIndex`, `query payment` reports a `settleError` rather than
 silently settling a different route.
+
+### Control — on the record medium
+
+A `generate` / `load` carrying `medium: 'record'` (and, optionally, `search: { ends, spread }`) runs the attempt on the
+record medium (`world/record-attempt.ts`) through the same commands. `discover` builds a record host over the installed
+network — its setup balances, the run's conditions, and the faults injected so far — and runs the search to idle;
+`listPlans` summarises the routes in the order they came back (terms are TallyNet's standard terms, voters the payee);
+`proceed` lifts along the chosen route, or the host's pick (shortest, then the tally path that sorts first), and runs it
+to idle; `query tally` / `entity` read each tally's shared record; `query metrics` reads the search's cost
+(`recordQueryResult`) and the lift's settlement metrics; `save` writes the settlement trace (a record search emits no
+trace events) with the lift's header entry. The real entity runs here too; on the message medium it is refused at setup.
+
+Faults on the record medium re-run the attempt exactly as on the message medium. The link faults (`offline`, `slow`,
+`cut-link`, `slow-link`) are the same timed link conditions, read by the record medium when a record is made. The
+behaviour faults are the party's behaviour on its tallies (§ *Record medium*, Bad actors): `refuse`, `non-relay`, and
+two kinds the record medium alone answers — `silent` (silent after promising) and `deadbeat`. A behaviour is the party's
+for the whole attempt, so it must carry `fromTime: 0`; `vote-void` has no record-medium form (a payee voting void needs
+its own rule-set driver) and is refused. On the message medium `silent` and `deadbeat` are refused by the capability
+gate, as the other behaviour faults are there.
 
 ### Control — three clients, one command set; one world vs. many worlds
 
