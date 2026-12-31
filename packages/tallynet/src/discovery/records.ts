@@ -16,8 +16,8 @@ import type { Hasher } from '../crypto.js'
 import { makeNonce } from '../nonce.js'
 import type { DiscoveryHooks } from './hooks.js'
 import { defaultParticipantOptions, defaultSessionCodeValidators, type SessionCodeValidators } from './participant.js'
-import { matchPlans, negotiateLinkIntents, planKey, queryRules, returnPlan, routeCandidates } from './rules.js'
-import { appendPath, consensusMethodError, type FindAddressFunc, type FindResult, type Match, type Plan, type UniQuery } from './types.js'
+import { matchPlans, negotiateLinkIntents, planKey, prependMatch, queryRules, returnPlan, routeCandidates } from './rules.js'
+import { appendPath, consensusMethodError, type FindAddressFunc, type FindResult, type Match, type Plan, type SearchDirection, type UniQuery } from './types.js'
 
 /**
  * A route query as recorded on a tally: the searcher's query, and the route so far. A **reverse**
@@ -44,6 +44,11 @@ export interface SearchPorts<TTerms, TPayload> {
 	readonly now: () => number
 	/** This party's static keys, so it knows a hint that names it. */
 	readonly ownKeys?: readonly string[]
+	/**
+	 * How far this party carries a search, each way: the most tallies a route may have for it to spread a
+	 * query onward. A search started from several ends can keep each short. Unlimited where absent.
+	 */
+	readonly spread?: { readonly forward?: number; readonly reverse?: number }
 	/** Minimum session life (ms) left for this party to take a query up. Default 30 000. */
 	readonly minSessionMs?: number
 	readonly sessionCodes?: SessionCodeValidators
@@ -135,7 +140,7 @@ export async function considerQuery<TTerms, TPayload>(
 	if (answer.length === 0 && hintedAtUs(ports, query)) {
 		return { taken: false, reason: 'hinted-unanswerable' }
 	}
-	const onward = answer.length > 0 || plan.path.length >= query.maxDepth ? [] : onwardQueries(ports, found, record)
+	const onward = answer.length > 0 || plan.path.length >= query.maxDepth ? [] : spreadBy(ports, 'forward', onwardQueries(ports, found, record))
 	return { taken: true, self: found.self, onward, answer }
 }
 
@@ -186,7 +191,24 @@ export async function startReverse<TTerms, TPayload>(ports: SearchPorts<TTerms, 
 	if (!sessionCodes.isValid(query.sessionCode, ports.now())) return { taken: false, reason: 'Invalid or expired session code' }
 	if (!(ports.hooks.acceptsQuery?.(query) ?? true)) return { taken: false, reason: 'declined' }
 	const found = await ports.findAddress(query, undefined, 'reverse')
-	return { taken: true, self: found.self, onward: upstreamQueries(ports, found, { query, plan: { path: [], members: [] } }), answer: [] }
+	return { taken: true, self: found.self, onward: spreadBy(ports, 'reverse', upstreamQueries(ports, found, { query, plan: { path: [], members: [] } })), answer: [] }
+}
+
+/**
+ * A party a payer reached on the payee's behalf, the payee's tally partner, starts the search from there:
+ * at the point the payee's own reverse query would arrive, a route of the one tally to the payee (`toPayee`:
+ * its id, its terms, and the payee as the host knows it on that tally, under the key it is paid under),
+ * carried upstream as if that query had come. `forward` as for {@link considerReverse}.
+ */
+export async function startReverseFor<TTerms, TPayload>(
+	ports: SearchPorts<TTerms, TPayload>,
+	query: UniQuery<TTerms>,
+	toPayee: { readonly linkId: string; readonly intents: Record<string, TTerms>; readonly payee: Match },
+	forward: readonly HeldQuery<TTerms, TPayload>[] = [],
+): Promise<ReverseStep<TTerms, TPayload>> {
+	const link = { nonce: makeNonce(query.sessionCode, toPayee.linkId, ports.hasher), intents: toPayee.intents }
+	const plan = prependMatch<TTerms, TPayload>({ path: [link], members: [] }, toPayee.payee)
+	return considerReverse(ports, { query, plan }, toPayee.linkId, forward)
 }
 
 /**
@@ -218,7 +240,7 @@ export async function considerReverse<TTerms, TPayload>(
 			plans: withinDepth(joinedRoute(ports, held.record.plan, plan, found.self, nonceOf(ports, query, held.linkId), query), query),
 		}))
 		.filter(join => join.plans.length > 0)
-	const onward = joins.length > 0 || plan.path.length >= query.maxDepth ? [] : upstreamQueries(ports, found, record)
+	const onward = joins.length > 0 || plan.path.length >= query.maxDepth ? [] : spreadBy(ports, 'reverse', upstreamQueries(ports, found, record))
 	return { taken: true, self: found.self, onward, joins }
 }
 
@@ -281,6 +303,12 @@ function reverseFailure<TTerms, TPayload>(ports: SearchPorts<TTerms, TPayload>, 
 
 const nonceOf = <TTerms, TPayload>(ports: SearchPorts<TTerms, TPayload>, query: UniQuery<TTerms>, linkId: string | undefined) =>
 	linkId === undefined ? undefined : makeNonce(query.sessionCode, linkId, ports.hasher)
+
+/** The onward queries this party's own policy lets it record: none on a route longer than it carries a search this way. */
+function spreadBy<TTerms, TPayload>(ports: SearchPorts<TTerms, TPayload>, direction: SearchDirection, onward: OnwardQuery<TTerms, TPayload>[]): OnwardQuery<TTerms, TPayload>[] {
+	const limit = ports.spread?.[direction]
+	return limit === undefined ? onward : onward.filter(query => query.record.plan.path.length <= limit)
+}
 
 /** The failed query rules' messages, joined, or `undefined` when the query passes. */
 async function ruleFailure<TTerms, TPayload>(

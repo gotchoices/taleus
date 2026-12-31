@@ -11,7 +11,9 @@ import {
 	proofFactPreimage,
 	repairableReleaseDriver,
 	repairableReleaseRuleSet,
+	runStep,
 	type Driver,
+	type StepPorts,
 	type LiftRef,
 } from 'tallynet'
 import { Database } from '@quereus/quereus'
@@ -29,9 +31,8 @@ import { publishTradingVariables } from '../tally/trading.js'
 import type { Quote } from './amounts.js'
 import { NotAnAgent } from './agents.js'
 import { tallyHold } from './hold.js'
-import { routesFound, startReverseSearch, startSearch, takeAnswers, takeQuery, takeReverseQuery, type Recorded, type SearchParty } from './search.js'
+import { routesFound, startReverseSearch, startReverseSearchFor, startSearch, takeAnswers, takeQuery, takeReverseQuery, type Recorded, type SearchParty } from './search.js'
 import { PortfolioSettlementStore } from './settlement-store.js'
-import { runStep, type StepPorts } from './step.js'
 import { deliveryOn, recordDelivery, tallyFor, type LiftTally } from './tally.js'
 
 /*
@@ -543,6 +544,36 @@ describe('a route search whose only medium is the tallies', () => {
 			await world.runUntil(10_000)
 			const routes = await routesFound(parties.get(a)!, query)
 			expect(routes[0].members.map(m => m.address.key)).toEqual([a.liftKey, b.liftKey, c.liftKey])
+			const tx = await liftAlong({ world, a, routes, query })
+			for (const p of [a, b, c]) expect(await world.outcome(p, tx)).toBe('commit')
+		}, WORLD_TIMEOUT_MS)
+
+		it('B, reached for C, searches from its tally to C under C’s member key, and that end alone reaches A', async () => {
+			const [a, b, c] = (await Promise.all(['A', 'B', 'C'].map(liftParty))) as [LiftParty, LiftParty, LiftParty]
+			await tallyBetween(a, b)
+			const bc = await tallyBetween(b, c)
+			await bc.tally.propose([await answerableTarget({ tallyCid: bc.cid, target: c.publicId, holder: 'F', memberKey: c.liftKey, at: AT, agent: keyAgent(c.agent) })])
+			const world = new World([a, b, c], cidOf(payeeDecidesRuleSet), () => payeeDecidesDriver())
+			const query = {
+				target: { address: { key: c.publicId } },
+				sessionCode: generate(TTL_MS, { now: world.now }),
+				intents: { L: { units: UNITS, denom: 'CHIP', divisor: 1 } },
+				maxDepth: 4,
+				method: DEFAULT_CONSENSUS_METHOD,
+				ruleSet: world.ruleSet,
+				ruleSetValues: {},
+				ttlMs: TTL_MS,
+			}
+			const parties = new Map([
+				[a, { ...searcher(world, a, [], []), searchOf: (session: string) => (session === query.sessionCode ? query : undefined) }],
+				[b, searcher(world, b, [], [])],
+				[c, searcher(world, c, [c.publicId], [])],
+			])
+			const started = await startReverseSearchFor(parties.get(b)!, query, b.tallies.find(t => t.id === bc.cid)!)
+			carry(world, parties, b, started.recorded)
+			await world.runUntil(10_000)
+			const routes = await routesFound(parties.get(a)!, query)
+			expect(routes[0]!.members.map(m => m.address.key)).toEqual([a.liftKey, b.liftKey, c.liftKey])
 			const tx = await liftAlong({ world, a, routes, query })
 			for (const p of [a, b, c]) expect(await world.outcome(p, tx)).toBe('commit')
 		}, WORLD_TIMEOUT_MS)

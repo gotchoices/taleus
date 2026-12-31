@@ -3,7 +3,7 @@
  * record — its balance and credit limits, the route queries and answers recorded on it, each lift's core and
  * facts, the value set aside and its outcome — and each party's steps read and write only the records of its
  * own tallies. Route search runs TallyNet's `considerQuery` / `considerAnswer`; settlement runs one step at a
- * time on a fresh `SettlementNode` ({@link runRecordStep}). Between steps a party keeps only its settlement
+ * time on a fresh `SettlementNode` ({@link runStep}). Between steps a party keeps only its settlement
  * store and its random stream; nothing of a search or a lift lives in its memory.
  *
  * Terms are the message medium's capacity terms (`terms.ts`), so a route is found here exactly where the
@@ -33,13 +33,16 @@ import {
 	type SearchPorts,
 	type TrxParticipantResource,
 	type UniQuery,
+	joiningNonce,
+	runStep,
+	type StepPorts,
+	type StepResult,
 } from 'tallynet'
 import { MemorySettlementStore, SeededRandom } from 'tallynet/testing'
 import { applyLiftToBalance, capFoilToStock, capStockToFoil, type BalanceState } from '../capacity.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName, linkIdForTally } from './naming.js'
 import type { LiftStep, RecordParty, RecordPopulation, RecordSetup, Recorded, SearchSpec, SearchStep } from './record-entity.js'
-import { joiningNonce, runRecordStep, type RecordStepPorts, type RecordStepResult } from './record-step.js'
 import { decodeDelivery, encodeDelivery } from './settlement-transport.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 import { finiteCap, makeCapacityHooks, type LiftTerms } from './terms.js'
@@ -271,7 +274,7 @@ class FastRecordParty implements RecordParty {
 
 	async outcome(transactionCode: string): Promise<string | null | undefined> {
 		let outcome: string | null | undefined
-		await runRecordStep(this.stepPorts(), async (node) => {
+		await runStep(this.stepPorts(), async (node) => {
 			outcome = await node.outcome(transactionCode)
 		})
 		return outcome
@@ -331,11 +334,11 @@ class FastRecordParty implements RecordParty {
 	}
 
 	/** One settlement step: what the node would send is recorded on the tally shared with its recipient. */
-	private async liftStep(act: Parameters<typeof runRecordStep>[1]): Promise<LiftStep> {
-		return this.recordOutgoing(await runRecordStep(this.stepPorts(), act))
+	private async liftStep(act: Parameters<typeof runStep<unknown, unknown>>[1]): Promise<LiftStep> {
+		return this.recordOutgoing(await runStep(this.stepPorts(), act))
 	}
 
-	private recordOutgoing(result: RecordStepResult): LiftStep {
+	private recordOutgoing(result: StepResult): LiftStep {
 		const recorded: Recorded[] = []
 		for (const { delivery, to } of result.outgoing) {
 			const { liftRef } = delivery
@@ -350,7 +353,7 @@ class FastRecordParty implements RecordParty {
 		return result.wakeAt === undefined ? { recorded } : { recorded, wakeAt: result.wakeAt }
 	}
 
-	private stepPorts(): RecordStepPorts {
+	private stepPorts(): StepPorts<unknown, unknown> {
 		const memberKey = this.memberKey
 		return {
 			now: this.setup.now,

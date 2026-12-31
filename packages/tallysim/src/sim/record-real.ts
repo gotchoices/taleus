@@ -27,7 +27,6 @@ import {
 	openTaleus,
 	portfolioDeclaration,
 	recordDelivery,
-	runStep,
 	startSearch,
 	takeAnswers,
 	takeQuery,
@@ -38,20 +37,18 @@ import {
 	type Recorded as CoreRecorded,
 	type Result,
 	type SearchParty,
-	type StepPorts,
 	type Taleus,
 	type Tally as EngineTally,
 } from 'taleus-core'
 import draft1Schema from 'taleus-core/schema-text/draft1'
 import portfolioSchema from 'taleus-core/schema-text/portfolio'
-import { DEFAULT_CONSENSUS_METHOD, defaultHooks, type Logger, type Plan, type UniQuery } from 'tallynet'
+import { DEFAULT_CONSENSUS_METHOD, defaultHooks, joiningNonce, runStep, type Logger, type Plan, type StepPorts, type UniQuery } from 'tallynet'
 import { SeededRandom } from 'tallynet/testing'
 import type { BalanceState } from '../capacity.js'
 import type { Network, Tally } from '../model.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName } from './naming.js'
 import type { LiftStep, RecordParty, RecordPopulation, RecordSetup, Recorded, SearchSpec, SearchStep } from './record-entity.js'
-import { joiningNonce } from './record-step.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 
 /** A lift's terms on one tally, as `taleus-core` writes them: units in the tally's own unit. */

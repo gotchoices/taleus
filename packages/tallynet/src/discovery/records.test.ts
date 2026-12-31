@@ -7,7 +7,7 @@ import { SeededRandom } from '../testing/random.js'
 import { defaultHooks, type DiscoveryHooks } from './hooks.js'
 import { rankPlans } from './originator.js'
 import { planKey } from './rules.js'
-import { considerAnswer, considerQuery, considerReverse, startReverse, type HeldQuery, type RouteQuery, type SearchPorts } from './records.js'
+import { considerAnswer, considerQuery, considerReverse, startReverse, startReverseFor, type HeldQuery, type RouteQuery, type SearchPorts } from './records.js'
 import { DEFAULT_CONSENSUS_METHOD, MemberTypes, type FindAddressFunc, type Plan, type RouteHint, type UniQuery } from './types.js'
 
 /*
@@ -65,14 +65,14 @@ class World {
 	}
 
 	ports(party: string): SearchPorts<Terms, Payload> {
-		return { hooks: this.hooksFor(party), hasher: nobleHasher, findAddress: this.findAddress(party), now: () => NOW, ownKeys: this.ownKeysFor(party) }
+		return { hooks: this.hooksFor(party), hasher: nobleHasher, findAddress: this.findAddress(party), now: () => NOW, ownKeys: this.ownKeysFor(party), spread: this.spread }
 	}
 
 	/**
 	 * The searcher starts, and with `payee` the payee starts from its own end too (handed the query, as
 	 * by a message); then every arrival is taken up in turn until nothing more is recorded.
 	 */
-	async search(from: string, query: UniQuery<Terms>, payee?: string): Promise<Plan<Terms, Payload>[]> {
+	async search(from: string, query: UniQuery<Terms>, payee?: string, forPayee: readonly { party: string; tally: string }[] = []): Promise<Plan<Terms, Payload>[]> {
 		const record = { query, plan: { path: [], members: [] } }
 		this.start = { party: from, record }
 		const start = await considerQuery(this.ports(from), record)
@@ -83,6 +83,13 @@ class World {
 			const reverse = await startReverse(this.ports(payee), query)
 			if (!reverse.taken) throw new Error(reverse.reason)
 			this.recordOnward(payee, reverse.onward, 'reverse')
+		}
+		for (const end of forPayee) {
+			const edge = this.edges.get(end.party)!.find((e) => e.id === end.tally)!
+			const payeeMatch = { member: { types: [MemberTypes.participant], address: { key: edge.partner } } }
+			const step = await startReverseFor(this.ports(end.party), query, { linkId: edge.id, intents: edge.terms, payee: payeeMatch })
+			if (!step.taken) throw new Error(step.reason)
+			this.recordOnward(end.party, step.onward, 'reverse')
 		}
 		while (this.queue.length > 0) {
 			const { to, tally, arrival } = this.queue.shift()!
@@ -141,9 +148,7 @@ class World {
 	}
 
 	private recordOnward(party: string, onward: readonly { linkId: string; record: RouteQuery<Terms, Payload> }[], kind: 'query' | 'reverse'): void {
-		const limit = (kind === 'query' ? this.spread.forward : this.spread.reverse) ?? Infinity
 		for (const { linkId, record } of onward) {
-			if (record.plan.path.length > limit) continue // this party's policy: no further this way
 			const key = `${kind === 'query' ? '' : 'reverse|'}${party}|${linkId}|${record.query.sessionCode}`
 			if (this.recorded.has(key)) continue // one query per search per tally each way, never changed
 			this.recorded.set(key, record)
@@ -187,6 +192,22 @@ function queryFor(target: string, maxDepth: number, hints?: RouteHint[]): UniQue
 function chain(...nodes: string[]): NetworkGraph<Terms> {
 	const links = nodes.slice(1).map((node, i) => ({ id: `t${i}`, node1: nodes[i], node2: node, intents: { L: { balance: 10 } } }))
 	return { nodes, links }
+}
+
+/** A node exactly `hops` tallies from `from`, by breadth-first search. */
+function atHops(graph: NetworkGraph<Terms>, from: string, hops: number): string {
+	const near = new Map<string, string[]>(graph.nodes.map((node) => [node, []]))
+	for (const link of graph.links) {
+		near.get(link.node1)!.push(link.node2)
+		near.get(link.node2)!.push(link.node1)
+	}
+	let frontier = [from]
+	const seen = new Set(frontier)
+	for (let hop = 0; hop < hops; hop++) {
+		frontier = frontier.flatMap((node) => near.get(node)!.filter((next) => !seen.has(next) && seen.add(next)))
+	}
+	if (frontier.length === 0) throw new Error(`nothing ${hops} hops from ${from}`)
+	return frontier[0]
 }
 
 const keysOf = (plan: Plan<Terms, Payload>) => plan.members.map((member) => member.address.key)
@@ -280,6 +301,28 @@ describe('a search from both ends', () => {
 		const routes = await new World(chain('A', 'B', 'C'), undefined, undefined, { forward: 0 }).search('A', queryFor('C', 3), 'C')
 		expect(routes).toHaveLength(1)
 		expect(keysOf(routes[0])).toEqual(['A', 'B', 'C'])
+	})
+
+	it('a partner of the payee, reached on its behalf, starts the payee’s end from its tally to the payee', async () => {
+		// The payee E is not reached; D, its partner, starts for it. Neither end alone gets there.
+		const spread = { forward: 2, reverse: 2 }
+		expect(await new World(chain5(), undefined, undefined, spread).search('A', queryFor('E', 4), undefined, [{ party: 'D', tally: 't3' }])).toHaveLength(1)
+		expect(await new World(chain5(), undefined, undefined, spread).search('A', queryFor('E', 4))).toHaveLength(0)
+	})
+
+	it('disturbs far fewer parties than a search from one end, each end searching half as far', async () => {
+		const graph = randomGraph<Terms>(3000, 6000, new SeededRandom(7), (random) => ({ balance: random.nextInt(100) + 1 }))
+		const payee = atHops(graph, 'N0', 6)
+		const query = queryFor(payee, 6)
+		const one = new World(graph)
+		const oneRoutes = await one.search('N0', query)
+		const both = new World(graph, undefined, undefined, { forward: 3, reverse: 3 })
+		const bothRoutes = await both.search('N0', query, payee)
+		expect(oneRoutes.length).toBeGreaterThan(0)
+		expect(bothRoutes.length).toBeGreaterThan(0)
+		expect(bothRoutes[0].path.length).toBe(oneRoutes[0].path.length)
+		// 3,000 parties, the payee six tallies away: about 4,200 arrivals from one end against 160 from two.
+		expect(both.steps * 10).toBeLessThan(one.steps)
 	})
 
 	it('drops a reverse query that does not start on the tally it arrived by', async () => {

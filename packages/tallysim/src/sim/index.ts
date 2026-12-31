@@ -29,7 +29,6 @@
  * - `trading-metrics.ts` — pure measurement: a period's payment attempts + balances → period metrics.
  * - `record-entity.ts` — the entity interface on the record medium (one party's steps, the tallies' verdicts).
  * - `record-medium.ts` — the record medium: records carried across tallies on the run's clock under its conditions.
- * - `record-step.ts` — one settlement step on a fresh `SettlementNode`: what it records, when it wakes.
  * - `record-fast.ts` — the fast entity on the record medium: one plain shared record per tally.
  * - `record-host.ts` — drive searches and lifts on the record medium; read outcomes and tally verdicts.
  * - `record-cross-check.ts` — run one payment sequence on two entities' record populations and diff them.
@@ -60,7 +59,6 @@ export * from './trading-run.js'
 export * from './trading-metrics.js'
 export * from './record-entity.js'
 export * from './record-medium.js'
-export * from './record-step.js'
 export * from './record-fast.js'
 export * from './record-host.js'
 export * from './record-cross-check.js'

@@ -304,7 +304,8 @@ Route discovery (§ 4) takes `nobleHasher` and
 
 **A step at a time — the Taleus binding.** No lift state lives in memory between a party's steps. Each
 step builds a node over the party's durable `SettlementStore`, runs one call on it, and disposes it
-(`taleus-core` `src/lifts/step.ts`, `runStep`):
+(**`runStep(ports, act)`**, exported from the package root; `StepPorts` is `SettlementNodeConfig` without the
+clock and the transport, plus `now`; it returns `{ outgoing, wakeAt? }`):
 
 - **Start** — the originator's `start(args)` (§ 2).
 - **Take in what a partner recorded** — `ingest(delivery, from)`, where `delivery` is read off the shared
@@ -313,8 +314,9 @@ step builds a node over the party's durable `SettlementStore`, runs one call on 
   step's node armed.
 
 What the node would have sent (`updateFacts`) comes back as the step's `outgoing` list, and the host
-records each delivery on the tally it shares with the member it was for (`recordDelivery` on
-`tallyFor(tallies, liftRef, nonce)`); the lift core goes on each tally once (`liftRowsFor`). An arrival
+records each delivery on the tally it shares with the member it was for (`joiningNonce(liftRef, self, to)`
+names that tally's nonce; Taleus records with `recordDelivery` on `tallyFor(tallies, liftRef, nonce)`); the
+lift core goes on each tally once (`liftRowsFor`). An arrival
 there is the partner's next step. A timer the node armed comes back as `wakeAt`. Every step is a resume:
 the node rebuilds the lift from the store, signs what the driver now permits, and records what it signed.
 Facts travel only between tally partners, so no member is ever addressed except across a tally it holds.
@@ -440,6 +442,15 @@ steps a party takes, pure functions over the records it holds (`src/discovery/re
   tallies, or the searcher's own start, with none), it returns `joins` instead: whole routes to answer
   that query with, or at the searcher, routes found. `considerQuery` takes the reverse queries a party
   holds as its fourth argument and joins them the same way.
+
+- **`startReverseFor(ports, query, toPayee, forward?)`** — a payee's tally partner, reached by the payer on
+  the payee's behalf, starts the payee's end from where the payee's own reverse query would arrive: a route
+  of the one tally to the payee (`toPayee`: its id, its terms, and the payee's `Match` under the key it is
+  paid under), carried upstream as `considerReverse` would.
+- **`ports.spread`** (`{ forward?, reverse? }`) — how far this party carries a search each way: the most
+  tallies a route may have for it to spread a query onward. A search started from several ends keeps each
+  short; on a 3,000-party graph with the payee six tallies out, two ends at three each disturb ~25× fewer
+  tallies than one end (`records.test.ts`).
 
 The host records one query per search per tally each way, never changed: when one search reaches a party by
 several routes, it records an onward query only on a tally that carries none of that search yet. A query

@@ -2047,9 +2047,8 @@ starts from the payer's end only; TallyNet's search from both ends (`startRevers
 party's stored lift state, it does one thing (`start`, `ingest` what the tally holds of the lift, or `resume` at a
 deadline) and is disposed. What it would send to a member becomes the lift's core and facts recorded on the tally
 the two share (carried only when something new was written); what it would time comes back as the earliest wake
-time, and the party is woken then (once per party and time). The fast entity runs this through
-`sim/record-step.ts`, the real one through `taleus-core`'s `runStep` — the same pattern, kept twice only because
-the neutral build never imports `taleus-core`. A lift's value is set aside and settled on the tally's own record,
+time, and the party is woken then (once per party and time). Both entities run this through
+TallyNet's `runStep`. A lift's value is set aside and settled on the tally's own record,
 so a tally's verdict is read from that record: `recorded` (the first outcome recorded there moved the value),
 `void` (released), `held` (set aside, no outcome), `unpromised` (never set aside), and `split` (an end's release
 disagrees with the outcome recorded — on one shared record the first writer wins, so this is the one pending

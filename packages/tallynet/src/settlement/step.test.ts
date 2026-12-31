@@ -1,20 +1,16 @@
 import { ed25519 } from '@noble/curves/ed25519.js'
-import {
-	DEFAULT_CONSENSUS_METHOD,
-	MapDriverRegistry,
-	catalogResolver,
-	cidOf,
-	generate,
-	payeeDecidesDriver,
-	payeeDecidesRuleSet,
-	proofFactPreimage,
-	repairableReleaseDriver,
-	repairableReleaseRuleSet,
-	type Driver,
-	type LiftRef,
-} from 'tallynet'
-import { MemorySettlementStore } from 'tallynet/testing'
-import { toText } from '../crypto/digest.js'
+import { bytesToBase64url as toText } from '../base64url.js'
+import { DEFAULT_CONSENSUS_METHOD } from '../discovery/types.js'
+import { payeeDecidesRuleSet, repairableReleaseRuleSet } from '../ruleset/catalog.js'
+import { proofFactPreimage, type LiftRef } from '../ruleset/chit-proof.js'
+import { cidOf } from '../ruleset/encode.js'
+import { catalogResolver } from '../ruleset/resolver.js'
+import { generate } from '../session-code.js'
+import type { Driver } from './driver.js'
+import { payeeDecidesDriver } from './drivers/payee-decides.js'
+import { repairableReleaseDriver } from './drivers/repairable-release.js'
+import { MapDriverRegistry } from './registry.js'
+import { MemorySettlementStore } from './store.js'
 import { runStep, type StepPorts } from './step.js'
 
 /*

@@ -1,14 +1,15 @@
 /**
- * One step of a lift for one party, on a settlement node that lives only for that step.
- *
- * A party's lift work runs as Sereus cadre tasks, and on a cadron each task call gets a fresh
- * sandbox that keeps nothing in memory between calls (sereus `docs/design/cadre-task.md`). So a
- * step builds TallyNet's `SettlementNode` over the party's stored lift state, does one thing (start
- * a lift, take in facts that arrived, or wake for a deadline), and disposes the node. What the node
- * would have sent becomes facts to record on the partner's tally; what it would have timed becomes
- * the not-before of the party's next task (docs/architecture.md § The cadre conducts a lift).
+ * One step of a lift for one party, on a settlement node that lives only for that step: the binding
+ * for a host whose medium is records (docs/integration.md § 3, a step at a time). A host that keeps
+ * nothing in memory between a party's steps (Taleus runs each as a cadre task in a fresh sandbox; a
+ * simulator's record medium likewise) builds the node over the party's stored lift state, does one thing
+ * (start a lift, take in facts that arrived, or wake for a deadline), and disposes it. What the node
+ * would have sent comes back to be recorded for its partner; what it would have timed comes back as the
+ * not-before of the party's next step.
  */
-import { SettlementNode, type Clock, type FactDelivery, type SettlementNodeConfig, type TimerHandle } from 'tallynet'
+import type { Clock, TimerHandle } from '../clock.js'
+import type { LiftRef } from '../ruleset/chit-proof.js'
+import { SettlementNode, type FactDelivery, type SettlementNodeConfig } from './node.js'
 
 /** The member a delivery was for, as TallyNet names it. */
 type Address = Parameters<SettlementNodeConfig<unknown, unknown>['updateFacts']>[1]
@@ -77,4 +78,15 @@ class RecordingClock implements Clock {
 	earliest(): number | undefined {
 		return this.due.size === 0 ? undefined : Math.min(...this.due.values())
 	}
+}
+
+/**
+ * The nonce of the lift's link between members `a` and `b`, either way round: the tally a delivery from
+ * one to the other is recorded on. Members of a linear lift are joined by one link at most.
+ */
+export function joiningNonce(liftRef: LiftRef, a: string, b: string): string | undefined {
+	for (const [nonce, link] of Object.entries(liftRef.topology.links)) {
+		if ((link.source === a && link.target === b) || (link.source === b && link.target === a)) return nonce
+	}
+	return undefined
 }

@@ -30,3 +30,4 @@ export {
 export { hasBare, hasTally, payeeDecidesDriver, type PayeeDecidesOptions, type PayeeVote } from './drivers/payee-decides.js'
 export { escalationLadderDriver, type EscalationLadderOptions } from './drivers/escalation-ladder.js'
 export { repairableReleaseDriver, type RepairableReleaseOptions } from './drivers/repairable-release.js'
+export { joiningNonce, runStep, type StepPorts, type StepResult } from './step.js'

@@ -10,7 +10,9 @@ import {
 	considerQuery,
 	considerReverse,
 	startReverse,
+	startReverseFor,
 	type HeldQuery,
+	type ReverseStep,
 	defaultHooks,
 	makeNonce,
 	MemberTypes,
@@ -58,6 +60,11 @@ export interface SearchParty {
 	readonly quote?: Quote
 	/** The query of a search the party started itself, by its session code. */
 	readonly searchOf?: (sessionCode: string) => UniQuery<Terms> | undefined
+	/**
+	 * How far the party carries a search, each way: the most tallies a route may have for it to record a
+	 * query onward. A search started from several ends can keep each one short. Unlimited where absent.
+	 */
+	readonly spread?: { readonly forward?: number; readonly reverse?: number }
 }
 
 /** A row a step recorded: the partner on `tally` takes it up next. */
@@ -102,9 +109,40 @@ export async function takeQuery(party: SearchParty, tally: LiftTally, sessionCod
 export async function takeReverseQuery(party: SearchParty, tally: LiftTally, sessionCode: string): Promise<{ recorded: Recorded[]; routes: Route[] }> {
 	const record = await queryOn(tally, sessionCode, other(tally.side), true)
 	if (!record) return { recorded: [], routes: [] }
+	return reverseStep(party, tally, sessionCode, (ports, forward) => considerReverse(ports, record, tally.id, forward))
+}
+
+/**
+ * A payer reached this party, a tally partner of the payee holding the payee's ID as an answerable target
+ * on `payeeTally`, and it agreed to search for the payment from there: it starts where the payee's own
+ * reverse query would arrive, a route of one tally to the payee under the key the payee is paid under,
+ * and carries it upstream as if that query had come.
+ */
+export async function startReverseSearchFor(party: SearchParty, query: UniQuery<Terms>, payeeTally: LiftTally): Promise<{ recorded: Recorded[]; routes: Route[] }> {
+	const landing = query.intents.L
+	const memberKey = await partnerMemberKeyFor(payeeTally, query.target.address.key, party.today())
+	if (!landing || !memberKey) throw new Error(`the payee holds no answerable target for this ID on tally ${payeeTally.id}`)
+	const unit = await unitOn(payeeTally)
+	if (!sameUnit(unit, landing) || (await roomOn(payeeTally, other(payeeTally.side))) < landing.units) return { recorded: [], routes: [] }
+	const payee = { member: { types: [MemberTypes.participant, MemberTypes.voter], address: { key: memberKey } } }
+	return reverseStep(party, payeeTally, query.sessionCode, (ports, forward) =>
+		startReverseFor(ports, query, { linkId: payeeTally.id, intents: { L: landing }, payee }, forward),
+	)
+}
+
+/**
+ * A reverse step on `tally`, from a reverse query there or a start on the payee's behalf: joined to the
+ * searcher's query the party holds and answered, or carried upstream.
+ */
+async function reverseStep(
+	party: SearchParty,
+	tally: LiftTally,
+	sessionCode: string,
+	take: (ports: SearchPorts<Terms, null>, forward: HeldQuery<Terms, null>[]) => Promise<ReverseStep<Terms, null>>,
+): Promise<{ recorded: Recorded[]; routes: Route[] }> {
 	await mustBeAgentOn(tally, party.agentOn(tally).publicKey)
 	const forward = [...ownStart(party, sessionCode), ...(await heldBy(party, sessionCode, false))]
-	const step = await considerReverse(await portsFor(party, sessionCode), record, tally.id, forward)
+	const step = await take(await portsFor(party, sessionCode), forward)
 	if (!step.taken) return { recorded: [], routes: [] }
 	const recorded: Recorded[] = []
 	const routes: Route[] = []
@@ -197,6 +235,7 @@ async function portsFor(party: SearchParty, sessionCode: string): Promise<Search
 		findAddress: findAddressFor({ ...party, tallies: await actingOn(party) }, units),
 		now: party.now,
 		...(party.ownKeys ? { ownKeys: party.ownKeys } : {}),
+		...(party.spread ? { spread: party.spread } : {}),
 	}
 }
 

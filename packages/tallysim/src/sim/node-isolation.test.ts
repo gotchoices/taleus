@@ -64,7 +64,6 @@ const NODE_RUNTIME: Record<string, string> = {
 	'naming.ts': 'the pure node↔entity-name bijection and tally→link-id naming — plain string math, no state at all',
 	'identity.ts': "a node's deterministic ed25519 signer/verifier derived from (identitySeed, name) only — the key a node signs records with at runtime, never a graph read",
 	'settlement-hold.ts': "a settlement node's own resource port: records its own holds and releases from the context the node hands it, never a graph read",
-	'record-step.ts': "a party's one settlement step on a fresh SettlementNode over its own stored state: what it would send and when it next wakes, never a graph read",
 }
 
 /**
