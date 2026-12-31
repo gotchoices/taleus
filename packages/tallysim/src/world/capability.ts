@@ -161,8 +161,12 @@ function capabilityForFaultKind(kind: FaultKind): EntityCapability {
 	switch (kind) {
 		case 'refuse':
 		case 'vote-void':
-		case 'non-relay': {
+		case 'non-relay':
+		case 'silent': {
 			return 'bad-actors'
+		}
+		case 'deadbeat': {
+			return 'deadbeat'
 		}
 		case 'offline':
 		case 'slow':
@@ -170,9 +174,6 @@ function capabilityForFaultKind(kind: FaultKind): EntityCapability {
 		case 'slow-link': {
 			return 'network-conditions'
 		}
-		// NOTE: no `deadbeat` fault KIND exists in `FaultKind` yet (the `consensus.deadbeatFraction` scenario knob
-		// is the only surface this ticket adds). When a `deadbeat` fault kind lands, it maps HERE → `'deadbeat'`
-		// (not `'bad-actors'`), mirroring the scenario-knob mapping in `requiredCapabilityReasons` above.
 	}
 }
 

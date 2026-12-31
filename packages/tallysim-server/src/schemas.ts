@@ -64,8 +64,17 @@ export const budgetSchema = z.object({
 /** A fault's target — an entity (by integer id) or a single tally (by index). Matches {@link import('tallysim').FaultTarget}. */
 export const faultTargetSchema = z.union([z.object({ entity: z.number() }), z.object({ tally: z.number() })])
 
-/** The seven injectable fault kinds. Matches {@link import('tallysim').FaultKind} (the two `*-link` kinds target a tally). */
-export const faultKindSchema = z.enum(['offline', 'cut-link', 'slow', 'slow-link', 'refuse', 'non-relay', 'vote-void'])
+/** The injectable fault kinds. Matches {@link import('tallysim').FaultKind} (the two `*-link` kinds target a tally). */
+export const faultKindSchema = z.enum(['offline', 'cut-link', 'slow', 'slow-link', 'refuse', 'non-relay', 'vote-void', 'silent', 'deadbeat'])
+
+/** How the parties reach each other. Matches {@link import('tallysim').Medium}. */
+export const mediumSchema = z.enum(['message', 'record'])
+
+/** How a search runs on the record medium. Matches {@link import('tallysim').SearchScenario}. */
+export const searchSchema = z.object({
+	ends: z.enum(['payer', 'both', 'both+partners']).optional(),
+	spread: z.object({ forward: z.number().optional(), reverse: z.number().optional() }).optional(),
+})
 
 /**
  * One on-disk tally in a serialised network: the two endpoints, the signed balance, and the two credit limits
@@ -116,8 +125,8 @@ export const serializedNetworkSchema = z.object({
  * MCP input shapes.
  */
 export const commandSchema = z.discriminatedUnion('cmd', [
-	z.object({ cmd: z.literal('generate'), generator: z.string(), params: z.record(z.number()), capacity: capacityDistributionSchema, seed: z.number(), entity: z.enum(['real', 'fast']).optional(), conditions: conditionsSchema.optional(), conditionsSeed: z.number().optional(), budget: budgetSchema.optional() }),
-	z.object({ cmd: z.literal('load'), network: serializedNetworkSchema, entity: z.enum(['real', 'fast']).optional(), conditions: conditionsSchema.optional(), conditionsSeed: z.number().optional(), budget: budgetSchema.optional() }),
+	z.object({ cmd: z.literal('generate'), generator: z.string(), params: z.record(z.number()), capacity: capacityDistributionSchema, seed: z.number(), entity: z.enum(['real', 'fast']).optional(), conditions: conditionsSchema.optional(), conditionsSeed: z.number().optional(), budget: budgetSchema.optional(), medium: mediumSchema.optional(), search: searchSchema.optional() }),
+	z.object({ cmd: z.literal('load'), network: serializedNetworkSchema, entity: z.enum(['real', 'fast']).optional(), conditions: conditionsSchema.optional(), conditionsSeed: z.number().optional(), budget: budgetSchema.optional(), medium: mediumSchema.optional(), search: searchSchema.optional() }),
 	z.object({ cmd: z.literal('startPayment'), from: z.number(), to: z.number(), amount: z.number(), depth: z.number(), shape: z.enum(['linear', 'circular']).optional() }),
 	z.object({ cmd: z.literal('discover') }),
 	z.object({ cmd: z.literal('listPlans') }),

@@ -15,9 +15,11 @@ import { SeededRandom } from 'tallynet/testing'
 import type { Network } from '../model.js'
 import type { SearchEnds } from '../scenario.js'
 import type { LiftResult } from './consensus-harness.js'
+import { zeroPruneReasons, type ProtocolQueryResult } from './protocol-metrics.js'
 import { compileConditions, type ConditionsSpec } from './conditions.js'
 import type { SimEntity } from './entity.js'
-import { SIM_RECOVERY_GIVEUP_MS, type QuerySpec } from './harness.js'
+import type { LinkCondition } from 'tallynet/testing'
+import { SIM_RECOVERY_GIVEUP_MS, composeFaultCondition, type QuerySpec } from './harness.js'
 import { simSecret } from './identity.js'
 import type { LiftStep, RecordParty, RecordPopulation, Recorded, SearchSpec, SearchSpread, SearchStep } from './record-entity.js'
 import { behaving, type RecordBehaviour } from './record-behaviour.js'
@@ -69,7 +71,14 @@ export interface RecordSearch {
 export type RecordLiftResult =
 	| { readonly kind: 'not-found'; readonly search: RecordSearch }
 	| { readonly kind: 'values-illegal-for-route'; readonly search: RecordSearch }
-	| { readonly kind: 'settled'; readonly search: RecordSearch; readonly lift: LiftResult; readonly booking: SettlementBooking }
+	| {
+			readonly kind: 'settled'
+			readonly search: RecordSearch
+			/** Which of the search's routes (in the order they came back) the lift took. */
+			readonly planIndex: number
+			readonly lift: LiftResult
+			readonly booking: SettlementBooking
+	  }
 
 export interface RecordHostSettings {
 	/** Seeds every party's settlement key and transaction-code stream, and the searchers' session codes. */
@@ -84,6 +93,8 @@ export interface RecordHostSettings {
 	readonly search?: RecordSearchOptions
 	/** How each party behaves; every party is cooperative where absent. */
 	readonly behaviourOf?: (entity: number) => RecordBehaviour
+	/** A timed fault's condition for link `linkId` at `now`, over the compiled conditions (the World's faults). */
+	readonly linkFault?: (linkId: string, now: number) => LinkCondition | undefined
 }
 
 /** Which ends a search starts from ({@link SearchEnds}), and how far each party carries it. */
@@ -96,7 +107,9 @@ export interface RecordSearchOptions {
 export async function buildRecordHost(network: Network, entity: SimEntity, settings: RecordHostSettings): Promise<RecordHost> {
 	if (entity.records === undefined) throw new Error(`entity '${entity.name}' does not run on the record medium`)
 	const compiled = compileConditions(network, settings.conditions ?? {}, settings.conditionsSeed ?? 0).conditions
-	const medium = new RecordMedium(network, (linkId) => compiled[linkId], settings.log, settings.medium)
+	const linkFault = settings.linkFault
+	const conditionOf = linkFault ? (linkId: string, now: number) => composeFaultCondition(linkFault(linkId, now), compiled[linkId]) : (linkId: string) => compiled[linkId]
+	const medium = new RecordMedium(network, conditionOf, settings.log, settings.medium)
 	const population = await entity.records({
 		network,
 		identitySeed: settings.identitySeed,
@@ -157,12 +170,39 @@ export class RecordHost {
 		if (search.routes.length === 0) return { kind: 'not-found', search }
 		const chosen = this.choose(search, q.from, legalPlans(search.routes, RULE_SETS[choice.name], values))
 		if (chosen === undefined) return { kind: 'values-illegal-for-route', search }
+		return this.liftAlong(q, search, chosen, options)
+	}
+
+	/**
+	 * Lift along the route at `planIndex` among those `search` found (in the order they came back), or — omitted —
+	 * the one {@link runLift} would choose.
+	 */
+	async settle(q: QuerySpec, search: RecordSearch, options: LiftOptions, planIndex?: number): Promise<RecordLiftResult> {
+		if (search.routes.length === 0) return { kind: 'not-found', search }
+		const plan = planIndex === undefined ? undefined : search.routes[planIndex]
+		if (planIndex !== undefined && plan === undefined) throw new Error(`no route ${planIndex} (have ${search.routes.length})`)
+		const chosen = plan === undefined ? this.choose(search, q.from, search.routes) : this.routed(search, q.from, plan)
+		if (chosen === undefined) return { kind: 'values-illegal-for-route', search }
+		return this.liftAlong(q, search, chosen, options)
+	}
+
+	/** The members' keys on `route`, in route order: how the lift names them. */
+	memberKeysOf(route: readonly number[]): string[] {
+		return route.map((entity) => this.party(entity).memberKey)
+	}
+
+	private async liftAlong(q: QuerySpec, search: RecordSearch, chosen: { plan: Plan<unknown, unknown>; route: LiftRoute }, options: LiftOptions): Promise<RecordLiftResult> {
 		const started = await this.party(q.from).startLift(chosen.plan, search.query, options.ttlMs)
 		this.carryLift(q.from, started)
 		await this.medium.runUntilIdle()
 		const transactionCode = started.transactionCode
 		const lift = await this.liftResult(transactionCode, search.sessionCode, chosen.route, q.amount)
-		return { kind: 'settled', search, lift, booking: await this.booking(transactionCode, chosen.route.tallyPath) }
+		const booking = await this.booking(transactionCode, chosen.route.tallyPath)
+		return { kind: 'settled', search, planIndex: search.routes.indexOf(chosen.plan), lift, booking }
+	}
+
+	private routed(search: RecordSearch, from: number, plan: Plan<unknown, unknown>): { plan: Plan<unknown, unknown>; route: LiftRoute } {
+		return { plan, route: reconstructRoute(this.network, search.sessionCode, from, plan, (tally) => this.population.linkIdOf(tally)) }
 	}
 
 	private async searchWith(q: QuerySpec, choice: RuleSetChoice, values: Record<string, ParamValue>, options: LiftOptions): Promise<RecordSearch> {
@@ -252,8 +292,7 @@ export class RecordHost {
 
 	/** The shortest legal route; among equals the one whose tally path sorts first, so every entity chooses alike. */
 	private choose(search: RecordSearch, from: number, plans: readonly Plan<unknown, unknown>[]): { plan: Plan<unknown, unknown>; route: LiftRoute } | undefined {
-		const linkIdOf = (tally: number) => this.population.linkIdOf(tally)
-		const candidates = plans.map((plan) => ({ plan, route: reconstructRoute(this.network, search.sessionCode, from, plan, linkIdOf) }))
+		const candidates = plans.map((plan) => this.routed(search, from, plan))
 		candidates.sort((a, b) => a.route.tallyPath.length - b.route.tallyPath.length || compareTallyPaths(a.route.tallyPath, b.route.tallyPath))
 		const chosen = candidates[0]
 		if (chosen !== undefined && new Set(chosen.route.route).size !== chosen.route.route.length) {
@@ -285,6 +324,24 @@ export class RecordHost {
 			verdicts,
 			verdicts.map((verdict) => verdict === 'split'),
 		)
+	}
+}
+
+/** One search's result in the discovery metrics' shape: its cost read onto messages, parties touched and depth. */
+export function recordQueryResult(search: RecordSearch, routeExists: boolean): ProtocolQueryResult {
+	const { cost, routes } = search
+	const found = routes.length > 0
+	return {
+		routeExists,
+		found,
+		plansFound: routes.length,
+		...(found ? { foundShortestPathLength: Math.min(...routes.map((route) => route.path.length)) } : {}),
+		...(cost.firstRouteMs !== undefined ? { timeToFirstPlanMs: cost.firstRouteMs - cost.startMs } : {}),
+		timeToCompletionMs: cost.endMs - cost.startMs,
+		messages: cost.queries + cost.reverseQueries + cost.answers,
+		nodesTouched: cost.partiesTouched,
+		roundsUsed: cost.deepestQuery,
+		pruneReasons: zeroPruneReasons(),
 	}
 }
 

@@ -335,6 +335,7 @@ const WORLD_OBSERVER_SETUP: Record<string, string> = {
 	'capability.ts': 'the capability gate: derives the capabilities a scenario / fault needs from plain scenario data and the entity\'s declared set, and builds the refusal message — a pre-run manager check, no node-runtime decision, no graph read',
 	'command.ts': 'pure data types: the Command / CommandResult union and the Issuer tag — no logic, no graph read',
 	'fault.ts': 'manager/setup fault installer: reads the whole Network at setup to resolve each link fault\'s incident links, then returns clock-gated node-local predicates (its runtime predicates never re-read the graph) — observer/setup',
+	'record-attempt.ts': "the World's attempt on the record medium (manager): builds a record host over the whole installed network with the World's conditions and faults, and reads every tally's shared record back — observer/setup",
 	'plans.ts': "summarises a query's found plans (capacity / hops / voters) from the plan's own negotiated terms and folded members — a caller-choice helper, not a node-runtime decision",
 	'state-query.ts': "the manager's readers over the shared tally store + the run metrics (the booker/projection view, end-of-run) — observer, not node runtime",
 	'world.ts': 'the World manager: sequences buildSim / runQuery / runLiftForOutcome / bookCommittedLift, holds the whole network + oracle, and drives one attempt — observer/setup by construction',

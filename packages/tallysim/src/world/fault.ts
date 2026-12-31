@@ -131,6 +131,11 @@ export function installFaults(faults: readonly Fault[], network: Network, clock:
 				keepEarliest(nonRelayFrom, entityOf(fault), fault.fromTime)
 				break
 			}
+			case 'silent':
+			case 'deadbeat': {
+				// Record-medium behaviours only (`world/record-attempt.ts`); the gate refuses them on the message medium.
+				break
+			}
 		}
 	}
 

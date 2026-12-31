@@ -69,7 +69,7 @@ import { applyVary, validateSweepSpec } from './sweep-clone.js'
 import { assertScenarioRunnable } from '../world/capability.js'
 import { resolveEntity } from './entity.js'
 import { drawCircularOrigins, drawPaymentQueries, issueQuery, type QueryOutcome, type QuerySpec } from './harness.js'
-import { assertNoStepErrors, buildRecordHost, logInto, type RecordSearch } from './record-host.js'
+import { assertNoStepErrors, buildRecordHost, logInto, recordQueryResult } from './record-host.js'
 import { buildSim } from './sim-build.js'
 import {
 	analyzeQuery,
@@ -286,23 +286,6 @@ async function runRecordSearches(
 
 /** The rule set a discovery-only search on the record medium proposes. */
 const RECORD_SEARCH_RULE_SET = { name: 'payee-decides' } as const
-
-function recordQueryResult(search: RecordSearch, routeExists: boolean): ProtocolQueryResult {
-	const { cost, routes } = search
-	const found = routes.length > 0
-	return {
-		routeExists,
-		found,
-		plansFound: routes.length,
-		...(found ? { foundShortestPathLength: Math.min(...routes.map((route) => route.path.length)) } : {}),
-		...(cost.firstRouteMs !== undefined ? { timeToFirstPlanMs: cost.firstRouteMs - cost.startMs } : {}),
-		timeToCompletionMs: cost.endMs - cost.startMs,
-		messages: cost.queries + cost.reverseQueries + cost.answers,
-		nodesTouched: cost.partiesTouched,
-		roundsUsed: cost.deepestQuery,
-		pruneReasons: zeroPruneReasons(),
-	}
-}
 
 /** A degenerate result for a sub-two-entity network: everything zeroed, no first-plan time, no throw. */
 function degenerateResult(): ProtocolQueryResult {

@@ -23,7 +23,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Command, type CommandLogEntry, type CommandResult, type Issuer, type SerializedNetwork, World, type WorldSnapshot, type WorldVersions } from 'tallysim'
+import { type Command, type CommandLogEntry, type CommandResult, type Issuer, type Medium, type SearchScenario, type SerializedNetwork, World, type WorldSnapshot, type WorldVersions } from 'tallysim'
 // Node-only subpath: registers the taleus-core-backed real entity so a setup naming `'real'` is refused with its
 // reason (it runs on the record medium only; the World runs the message medium) rather than as an unknown name.
 // Called as a module-load side effect below so it runs for BOTH the spawned bin (bin.ts imports this module) and
@@ -78,8 +78,12 @@ export interface SaveToolResult {
 export interface LoadInput {
 	network?: SerializedNetwork
 	path?: string
-	/** The participant implementation this setup runs on; omitted ⇒ the World's default `'fast'` (`'real'` is refused). */
+	/** The participant implementation this setup runs on; omitted ⇒ the World's default `'fast'`. */
 	entity?: 'real' | 'fast'
+	/** How the parties reach each other; omitted ⇒ the message medium. */
+	medium?: Medium
+	/** How a search runs on the record medium. */
+	search?: SearchScenario
 }
 
 /** A command rejected by the host **before** it entered the command log (bad path, unreadable file): `seq -1`. */
@@ -183,7 +187,7 @@ export class WorldHost {
 		} catch (error) {
 			return rejected('load', issuer, (error as Error).message)
 		}
-		return this.dispatch({ cmd: 'load', network, entity: input.entity }, issuer)
+		return this.dispatch({ cmd: 'load', network, entity: input.entity, medium: input.medium, search: input.search }, issuer)
 	}
 
 	/** Resolve a {@link LoadInput} to the serialised network to load (throws on a bad/ambiguous input). */
