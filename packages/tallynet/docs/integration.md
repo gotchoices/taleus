@@ -319,7 +319,10 @@ clock and the transport, plus `now`; it returns `{ outgoing, wakeAt? }`):
 - **Wake for a deadline** — `resume()`, on a step whose not-before time was the earliest timer the last
   step's node armed.
 
-What the node would have sent (`updateFacts`) comes back as the step's `outgoing` list, and the host
+`runStep` builds the node with `recovery: false`: a node per step would restart the recovery loop's backoff
+every step and wake its party for ever at the base interval, and replication already carries what was
+recorded. What ends a quiet lift is the rule set's deadlines, which the driver's timers bring back as
+`wakeAt`. What the node would have sent (`updateFacts`) comes back as the step's `outgoing` list, and the host
 records each delivery on the tally it shares with the member it was for (`joiningNonce(liftRef, self, to)`
 names that tally's nonce; Taleus records with `recordDelivery` on `tallyFor(tallies, liftRef, nonce)`); the
 lift core goes on each tally once (`liftRowsFor`). An arrival

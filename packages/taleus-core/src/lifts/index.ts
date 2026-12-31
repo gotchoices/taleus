@@ -22,3 +22,4 @@ export {
 	type ReadyToPay,
 	type ReadyToPayAnswer,
 } from './invoice.js'
+export { answerableTarget, keyAgent, type AgentSigner, type AnswerableTargetRow } from '../tally/lifts.js'

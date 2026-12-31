@@ -223,6 +223,14 @@ export interface SettlementNodeConfig<TTerms, TPayload> {
 	recoveryMaxMs?: number
 	/** How long past expiry recovery keeps polling before abandoning. Default {@link RECOVERY_GIVEUP_MS}. */
 	recoveryGiveupMs?: number
+	/**
+	 * Whether the node runs its recovery loop: after the code expires, re-pull and re-push a lift that has not
+	 * settled, with backoff, until the give-up. Default `true`, for a long-lived node whose transport can lose a
+	 * delivery. A host whose medium is records keeps none: replication carries what was recorded, a node built
+	 * per step would restart the backoff every step, and what ends a quiet lift is its rule set's deadlines
+	 * (the driver's timers). `runStep` turns it off.
+	 */
+	recovery?: boolean
 }
 
 /**
@@ -289,6 +297,7 @@ export class SettlementNode<TTerms, TPayload> {
 	private readonly recoveryBaseMs: number
 	private readonly recoveryMaxMs: number
 	private readonly recoveryGiveupMs: number
+	private readonly recovery: boolean
 	/** `tx\u0000tag` → the armed driver-deadline timer handle. */
 	private readonly driverTimers = new Map<string, TimerHandle>()
 	private readonly recoveryTimers = new Map<string, TimerHandle>()
@@ -341,6 +350,7 @@ export class SettlementNode<TTerms, TPayload> {
 		this.recoveryBaseMs = config.recoveryBaseMs ?? RECOVERY_BASE_MS
 		this.recoveryMaxMs = config.recoveryMaxMs ?? RECOVERY_MAX_MS
 		this.recoveryGiveupMs = config.recoveryGiveupMs ?? RECOVERY_GIVEUP_MS
+		this.recovery = config.recovery ?? true
 	}
 
 	/* ── lifecycle: resume / standDown per lift, clean-shutdown dispose ─────────────────── */
@@ -1678,7 +1688,7 @@ export class SettlementNode<TTerms, TPayload> {
 
 	private scheduleRecoveryTick(liftRef: LiftRef, progressed: boolean): void {
 		const transactionCode = liftRef.transactionCode
-		if (this.recoveryTimers.has(transactionCode)) {
+		if (!this.recovery || this.recoveryTimers.has(transactionCode)) {
 			return // a live timer is kept — scheduling is idempotent
 		}
 		const expiry = this.safeExpiry(transactionCode)

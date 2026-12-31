@@ -15,7 +15,7 @@ import { SettlementNode, type FactDelivery, type SettlementNodeConfig } from './
 type Address = Parameters<SettlementNodeConfig<unknown, unknown>['updateFacts']>[1]
 
 /** Everything a step's node needs except what the step itself stands in for. */
-export type StepPorts<TTerms, TPayload> = Omit<SettlementNodeConfig<TTerms, TPayload>, 'clock' | 'updateFacts' | 'fetchFacts'> & {
+export type StepPorts<TTerms, TPayload> = Omit<SettlementNodeConfig<TTerms, TPayload>, 'clock' | 'updateFacts' | 'fetchFacts' | 'recovery'> & {
 	/** The current time, in the clock the lift's deadlines are written in. */
 	readonly now: () => number
 }
@@ -42,6 +42,8 @@ export async function runStep<TTerms, TPayload>(
 	const node = new SettlementNode<TTerms, TPayload>({
 		...config,
 		clock: timers,
+		// Replication carries what is recorded, and a quiet lift ends by its rule set's deadlines alone.
+		recovery: false,
 		updateFacts: (delivery, to) => {
 			outgoing.push({ delivery, to })
 			return Promise.resolve()

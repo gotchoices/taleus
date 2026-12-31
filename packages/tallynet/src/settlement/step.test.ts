@@ -183,6 +183,18 @@ describe('a lift settled one fresh step at a time', () => {
 		expect(b.holds.sort()).toEqual(['n0', 'n1'])
 	})
 
+	it('payee-decides, the payee silent: the lift stays undecided and no party is woken again, long past its code', async () => {
+		const parties = [party('A', payeeDecidesDriver()), party('B', payeeDecidesDriver()), party('C', payeeDecidesDriver({ payeeVote: () => 'wait' }))]
+		const world = new World(parties, cidOf(payeeDecidesRuleSet))
+		const lift = await startLinear(world, {})
+		await world.runUntil(60_000)
+		const stepped = parties.map((p) => p.steps)
+		// Days past the code's expiry: nothing has been scheduled, so nothing runs.
+		await world.runUntil(5 * 24 * 3600 * 1000)
+		expect(parties.map((p) => p.steps)).toEqual(stepped)
+		for (const p of parties) expect(await world.outcome(p, lift.transactionCode)).toBeNull()
+	})
+
 	it('repairable-release, the payee silent: a recorded deadline wakes the receiver, which releases its tally', async () => {
 		const values = { expiry: 10_000, step: 2_000, deliveryBound: 500 }
 		const parties = [
