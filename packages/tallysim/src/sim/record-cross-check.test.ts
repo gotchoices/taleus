@@ -5,6 +5,7 @@ import { fastEntity } from './fast-entity.js'
 import { drawPaymentQueries, type QuerySpec } from './harness.js'
 import { realEntity } from './real-entity.js'
 import { diffRecordCrossChecks, runRecordCrossCheck } from './record-cross-check.js'
+import type { RecordBehaviour } from './record-behaviour.js'
 import type { RecordSearchOptions } from './record-host.js'
 
 /** The real side forms real-schema tallies and runs every lift over them: tens of seconds a case. */
@@ -16,8 +17,8 @@ function network(entityCount: number, tallies: Tally[]): Network {
 
 const tally = (stock: number, foil: number, limit: number, balance = 0): Tally => ({ stock, foil, balance, stockCreditLimit: limit, foilCreditLimit: limit })
 
-async function agree(net: Network, queries: readonly QuerySpec[], label: string, search?: RecordSearchOptions) {
-	const options = { conditions: { latency: { kind: 'constant' as const, value: 50 } }, ...(search ? { search } : {}) }
+async function agree(net: Network, queries: readonly QuerySpec[], label: string, search?: RecordSearchOptions, behaviourOf?: (entity: number) => RecordBehaviour) {
+	const options = { conditions: { latency: { kind: 'constant' as const, value: 50 } }, ...(search ? { search } : {}), ...(behaviourOf ? { behaviourOf } : {}), ttlMs: 60_000 }
 	const fast = await runRecordCrossCheck(fastEntity, net, queries, options)
 	const real = await runRecordCrossCheck(realEntity, net, queries, options)
 	expect(diffRecordCrossChecks(fast, real, queries, label)).toBeNull()
@@ -67,6 +68,18 @@ describe('record medium cross-check — fast and real agree payment by payment',
 			]
 			const checks = await agree(ring, queries, 'ring, both ends', { ends: 'both', spread: { forward: 2, reverse: 2 } })
 			expect(checks.every((check) => check.kind === 'settled')).toBe(true)
+		},
+		REAL_TIMEOUT_MS,
+	)
+
+	test(
+		'bad actors on a line: a refuser, a non-relayer, a silent party and a deadbeat, each on the route of its own payment',
+		async () => {
+			const line = network(9, Array.from({ length: 8 }, (_, i) => tally(i, i + 1, 100)))
+			const behaviours: Record<number, RecordBehaviour> = { 1: 'refuser', 3: 'non-relayer', 5: 'silent-after-promise', 7: 'deadbeat' }
+			const queries = [0, 2, 4, 6].map((from) => ({ from, to: from + 2, amount: 10, depth: 5 }))
+			const checks = await agree(line, queries, 'bad actors', undefined, (entity) => behaviours[entity] ?? 'cooperative')
+			expect(checks.map((check) => check.outcome)).toEqual(['pending', 'pending', 'pending', 'commit'])
 		},
 		REAL_TIMEOUT_MS,
 	)

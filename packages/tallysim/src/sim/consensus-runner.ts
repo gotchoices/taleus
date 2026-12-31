@@ -87,6 +87,7 @@ import { messagePopulation, resolveEntity, type TallyStore } from './entity.js'
 import { entityName, linkIdForTally } from './naming.js'
 import { buildCircularOutcome } from './route.js'
 import { voterAwareScorePlan } from './plan-select.js'
+import { recordBehaviours } from './record-behaviour.js'
 import { assertNoStepErrors, buildRecordHost, logInto } from './record-host.js'
 import { buildSettlementSim, ruleSetChoiceOf, type SettlementBooking } from './settlement-host.js'
 import type { LiftTerms } from './terms.js'
@@ -151,7 +152,7 @@ export async function runConsensusSweepToArray(spec: SimSweepSpec): Promise<Cons
 /** Run one resolved scenario at one run seed into a {@link ConsensusRunRecord}. */
 async function runOne(scenario: SimScenario, coords: Record<string, number>, runSeed: number, log?: Logger): Promise<ConsensusRunRecord> {
 	// Before the gate: the gate maps a legacy-only knob on a settlement spec to a capability the validator names better.
-	validateConsensusSpec(scenario.consensus)
+	validateConsensusSpec(scenario.consensus, scenario.medium)
 	validateMedium(scenario)
 	// Capability gate: refuse (throw) before any network is built when the chosen entity cannot answer a question
 	// this scenario needs (e.g. a consensus/bad-actor run on a discovery-only entity). Inert with the fast entity.
@@ -326,6 +327,7 @@ async function runRecordQueries(
 		conditionsSeed: (scenario.conditionsSeed ?? 0) + runSeed,
 		...(consensus.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: consensus.recoveryGiveupMs } : {}),
 		...(scenario.search ? { search: scenario.search } : {}),
+		behaviourOf: recordBehaviours(compileConsensusConditions(network, consensus, (scenario.consensusSeed ?? 0) + runSeed)),
 	})
 	const choice = ruleSetChoiceOf(requireRuleSet(consensus))
 	const liftOptions = { ttlMs: settlementTtlMs(consensus) }

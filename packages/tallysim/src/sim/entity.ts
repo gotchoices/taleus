@@ -36,8 +36,8 @@ export type EntityCapability =
 	| 'deadbeat' // promise-then-offline-until-after-deadline; no entity declares it today
 	| 'trading' // hostile/degraded long-run trading behaviours; the cooperative trading driver (sim/trading-run.ts) deliberately gates on 'consensus-commit' instead (see world/capability.ts)
 	| 'voter-nomination' // nominated / well-known voter sets or a non-default consensus threshold; no entity declares it today
-	| 'message-medium' // discovery and settlement by messages between nodes (`medium` absent or 'message'; sim/harness.ts)
-	| 'record-medium' // route search and settlement as records on tallies, one step at a time (`medium: 'record'`; sim/record-host.ts)
+	| 'message-medium' // the entity runs on the message medium at all (`medium` absent or 'message'; sim/harness.ts)
+	| 'record-medium' // the entity runs on the record medium at all (`medium: 'record'`; sim/record-host.ts)
 
 /**
  * Everything handed to the entity "as if at birth" (manager world setup). Omitting `consensus` is a
@@ -104,10 +104,20 @@ export interface EntityPopulation {
 	store: TallyStore
 }
 
+/** An entity's capabilities on each medium it runs on. */
+export interface EntityCapabilities {
+	readonly message?: ReadonlySet<EntityCapability>
+	readonly record?: ReadonlySet<EntityCapability>
+}
+
 /** One interchangeable entity implementation, chosen per run. */
 export interface SimEntity {
 	readonly name: string // 'fast' | 'real'
-	readonly capabilities: ReadonlySet<EntityCapability>
+	/**
+	 * What the entity answers on each medium it runs on; a medium it does not run on is absent. The `message-medium`
+	 * / `record-medium` reason a scenario carries is met by the presence of that medium's set.
+	 */
+	readonly capabilities: EntityCapabilities
 	/**
 	 * The population on the message medium: called once per run (persistent nodes); reads the whole-graph setup,
 	 * returns node-local runtime ports. Present on an entity that declares `message-medium`; reach it through

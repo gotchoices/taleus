@@ -12,6 +12,8 @@
  */
 import { DEFAULT_CONSENSUS_METHOD, type LiftTerms, type Logger, type Plan, type TraceSink, type UniQuery, type Unit } from 'tallynet'
 import type { BalanceState } from '../capacity.js'
+import type { EntityCapability } from './entity.js'
+import type { PromisedLift, RecordBehaviour } from './record-behaviour.js'
 import type { Network } from '../model.js'
 import type { TallyVerdict } from './settlement-host.js'
 
@@ -20,6 +22,20 @@ import type { TallyVerdict } from './settlement-host.js'
  * so both entities give each tally this one.
  */
 export const RECORD_UNIT: Unit = { denom: 'CHIP', divisor: 1 }
+
+/**
+ * What both entities answer on the record medium: routing, capacity, the search's reach and cost, degraded links and
+ * sleeping parties, and the bad actors and deadbeats re-expressed as behaviour on tallies (`record-behaviour.ts`).
+ */
+export const RECORD_CAPABILITIES: ReadonlySet<EntityCapability> = new Set<EntityCapability>([
+	'route-existence',
+	'capacity',
+	'discovery-reach',
+	'discovery-cost',
+	'network-conditions',
+	'bad-actors',
+	'deadbeat',
+])
 
 /** A record a step made on one of the party's tallies: it arrives at the partner there. */
 export interface Recorded {
@@ -70,6 +86,13 @@ export interface LiftStep {
 	readonly wakeAt?: number
 }
 
+/** Several steps' records as one, waking at the earliest any of them named. */
+export function mergedSteps(steps: readonly LiftStep[]): LiftStep {
+	const recorded = steps.flatMap((step) => step.recorded)
+	const wakes = steps.flatMap((step) => (step.wakeAt === undefined ? [] : [step.wakeAt]))
+	return wakes.length === 0 ? { recorded } : { recorded, wakeAt: Math.min(...wakes) }
+}
+
 /** One party on the record medium. */
 export interface RecordParty {
 	readonly entity: number
@@ -98,6 +121,10 @@ export interface RecordParty {
 	resume(): Promise<LiftStep>
 	/** The party's decided outcome of a lift: its outcome name, `null` while undecided, `undefined` if unheard of. */
 	outcome(transactionCode: string): Promise<string | null | undefined>
+	/** The lifts the party has promised in, as its settlement store shows them. */
+	liftsPromised(): Promise<readonly PromisedLift[]>
+	/** Take up everything its tallies hold of every lift on them, then wake its lifts: a party back from being away. */
+	catchUp(): Promise<LiftStep>
 }
 
 /** One run's parties and their tallies on the record medium. */
@@ -125,6 +152,8 @@ export interface RecordSetup {
 	readonly recoveryGiveupMs?: number
 	/** How far each party carries a search, each way: the most tallies a route may have for it to spread a query onward. */
 	readonly spread?: SearchSpread
+	/** How each party behaves (`record-behaviour.ts`); every party is cooperative where absent. */
+	readonly behaviourOf?: (entity: number) => RecordBehaviour
 }
 
 /** How far a party carries a search each way (TallyNet's `spread` search port); unlimited where absent. */

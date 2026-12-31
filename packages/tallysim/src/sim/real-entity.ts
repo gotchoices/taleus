@@ -8,13 +8,12 @@
  * excluded from `tsconfig.build.json` and the no-node-globals guard and registered through `registerRealEntity()`
  * (`register-real.ts`) rather than a static barrel import.
  */
-import type { EntityCapability, SimEntity } from './entity.js'
+import type { SimEntity } from './entity.js'
+import { RECORD_CAPABILITIES } from './record-entity.js'
 import { realRecordPopulation } from './record-real.js'
-
-const CAPABILITIES = new Set<EntityCapability>(['route-existence', 'capacity', 'discovery-reach', 'discovery-cost', 'network-conditions', 'record-medium'])
 
 export const realEntity: SimEntity = {
 	name: 'real',
-	capabilities: CAPABILITIES,
+	capabilities: { record: RECORD_CAPABILITIES },
 	records: realRecordPopulation,
 }

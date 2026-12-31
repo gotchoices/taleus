@@ -60,7 +60,8 @@ import { MemorySettlementStore, SeededRandom } from 'tallynet/testing'
 import { applyLiftToBalance, type BalanceState } from '../capacity.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName, linkIdForTally } from './naming.js'
-import { RECORD_UNIT, searchQueryOf, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
+import { RECORD_UNIT, mergedSteps, searchQueryOf, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
+import { carriesOnward, holdBehaving, promisedIn, wakeLifts, type PromisedLift, type RecordBehaviour } from './record-behaviour.js'
 import { decodeDelivery, encodeDelivery } from './settlement-transport.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 import { finiteCap } from './terms.js'
@@ -188,6 +189,11 @@ class FastTallyRecord {
 		return changed
 	}
 
+	/** Every lift the tally holds. */
+	transactionCodes(): string[] {
+		return [...this.lifts.keys()]
+	}
+
 	/** What the tally holds of a lift, as one delivery to take in. */
 	deliveryOf(transactionCode: string): FactDelivery | undefined {
 		const lift = this.lifts.get(transactionCode)
@@ -234,6 +240,7 @@ class FastRecordParty implements RecordParty {
 	private readonly log: Logger
 	/** The queries of the searches this party started: its own start, for a search from the payee's end to join. */
 	private readonly searches = new Map<string, UniQuery<LiftTerms>>()
+	private readonly behaviour: RecordBehaviour
 
 	constructor(
 		readonly entity: number,
@@ -249,6 +256,7 @@ class FastRecordParty implements RecordParty {
 		this.random = new SeededRandom(seedOf(simSecret(setup.identitySeed, `${this.name}:random`)))
 		this.log = (message, ...args) => setup.log(`entity ${this.name}: ${message}`, ...args)
 		this.hooks = { ...defaultHooks<LiftTerms, unknown>(), acceptsQuery: acceptsRuleSetOf(ruleSets.acceptance, setup.log, this.name) }
+		this.behaviour = setup.behaviourOf?.(entity) ?? 'cooperative'
 	}
 
 	async startSearch(spec: SearchSpec): Promise<SearchStep & { query: UniQuery<unknown> }> {
@@ -345,7 +353,20 @@ class FastRecordParty implements RecordParty {
 	}
 
 	resume(): Promise<LiftStep> {
-		return this.liftStep((node) => node.resume())
+		return this.liftStep((node) => wakeLifts(node, this.store))
+	}
+
+	liftsPromised(): Promise<readonly PromisedLift[]> {
+		return promisedIn(this.store, this.memberKey)
+	}
+
+	async catchUp(): Promise<LiftStep> {
+		const steps: LiftStep[] = []
+		for (const tally of this.own) {
+			for (const transactionCode of this.records[tally].transactionCodes()) steps.push(await this.takeLift(tally, transactionCode))
+		}
+		steps.push(await this.resume())
+		return mergedSteps(steps)
 	}
 
 	async outcome(transactionCode: string): Promise<string | null | undefined> {
@@ -456,6 +477,7 @@ class FastRecordParty implements RecordParty {
 				this.log(`lift ${liftRef.transactionCode}: no tally of ours joins member ${to.key}; delivery not recorded`)
 				continue
 			}
+			if (!carriesOnward(delivery, this.behaviour)) continue
 			if (this.records[tally].recordDelivery(delivery)) recorded.push({ tally, kind: 'lift', code: liftRef.transactionCode })
 		}
 		return result.wakeAt === undefined ? { recorded } : { recorded, wakeAt: result.wakeAt }
@@ -483,6 +505,10 @@ class FastRecordParty implements RecordParty {
 
 	/** The value port over this party's tally records: set aside where it gives, record each tally's outcome. */
 	private hold(): TrxParticipantResource<unknown, unknown> {
+		return holdBehaving(this.cooperativeHold(), this.behaviour)
+	}
+
+	private cooperativeHold(): TrxParticipantResource<unknown, unknown> {
 		return {
 			promise: (ctx) => {
 				for (const link of ctx.outLinks) {

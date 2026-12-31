@@ -366,8 +366,8 @@ const RULE_SET_VALUES = {
  * `MIN_PROMISE_MARGIN_MS`), and rule-set values TallyNet would reject or that leave no time to vote before the code
  * expires. A rule set on the legacy path is refused too, rather than silently ignored.
  */
-export function validateConsensusSpec(consensus: ConsensusSpec | undefined): void {
-	const problems = consensus === undefined ? [] : consensusProblems(consensus)
+export function validateConsensusSpec(consensus: ConsensusSpec | undefined, medium: Medium = 'message'): void {
+	const problems = consensus === undefined ? [] : consensusProblems(consensus, medium)
 	if (problems.length > 0) {
 		throw new Error(`invalid consensus spec:\n  - ${problems.join('\n  - ')}`)
 	}
@@ -431,7 +431,7 @@ function searchProblems(search: SearchScenario | undefined): string[] {
 	return problems
 }
 
-function consensusProblems(consensus: ConsensusSpec): string[] {
+function consensusProblems(consensus: ConsensusSpec, medium: Medium): string[] {
 	const path: unknown = consensus.path ?? 'legacy'
 	if (path === 'legacy') {
 		return consensus.ruleSet === undefined
@@ -441,7 +441,7 @@ function consensusProblems(consensus: ConsensusSpec): string[] {
 	if (path !== 'settlement') {
 		return [`consensus.path must be "legacy" or "settlement", got ${JSON.stringify(path)}`]
 	}
-	return [...legacyKnobProblems(consensus), ...routeShapeProblems(consensus), ...ttlProblems(consensus), ...ruleSetProblems(consensus)]
+	return [...legacyKnobProblems(consensus, medium), ...routeShapeProblems(consensus), ...ttlProblems(consensus), ...ruleSetProblems(consensus)]
 }
 
 /** A settlement node will not promise with under its margin left before the code expires, so every lift would stall. */
@@ -452,8 +452,15 @@ function ttlProblems(consensus: ConsensusSpec): string[] {
 		: [`consensus.ttlMs (${ttlMs}) must exceed the settlement node's promise margin (${MIN_PROMISE_MARGIN_MS} ms) — no member would promise`]
 }
 
-function legacyKnobProblems(consensus: ConsensusSpec): string[] {
+/**
+ * The behaviour fractions the record medium runs as behaviour on tallies (`sim/record-behaviour.ts`): a refuser, a
+ * non-relayer, a party silent after promising, a deadbeat. The voter knobs it has no counterpart for.
+ */
+const RECORD_BEHAVIOUR_KNOBS: readonly LegacyOnlyKnob[] = ['refuserFraction', 'nonRelayerFraction', 'silentAfterPromiseFraction', 'deadbeatFraction']
+
+function legacyKnobProblems(consensus: ConsensusSpec, medium: Medium): string[] {
 	return (Object.keys(LEGACY_ONLY_KNOBS) as LegacyOnlyKnob[])
+		.filter((knob) => !(medium === 'record' && RECORD_BEHAVIOUR_KNOBS.includes(knob)))
 		.filter((knob) => consensus[knob] !== undefined && consensus[knob] !== LEGACY_ONLY_KNOBS[knob])
 		.map((knob) => `consensus.${knob} is legacy-only — the settlement path runs neither the voting consensus nor its fault models`)
 }

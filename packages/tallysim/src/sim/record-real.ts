@@ -50,7 +50,8 @@ import type { BalanceState } from '../capacity.js'
 import type { Network, Tally } from '../model.js'
 import { simMemberKey, simSecret, simVerifier } from './identity.js'
 import { entityName } from './naming.js'
-import { RECORD_UNIT, searchQueryOf, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
+import { RECORD_UNIT, mergedSteps, searchQueryOf, type LiftStep, type RecordParty, type RecordPopulation, type RecordSetup, type Recorded, type SearchSpec, type SearchStep } from './record-entity.js'
+import { carriesOnward, holdBehaving, promisedIn, wakeLifts, type PromisedLift, type RecordBehaviour } from './record-behaviour.js'
 import { acceptsRuleSetOf, seedOf, simFactSigner, simRuleSets, type SimRuleSets, type TallyVerdict } from './settlement-host.js'
 
 /** A lift's terms on one tally: TallyNet's standard terms, units in the tally's own unit. */
@@ -135,6 +136,7 @@ class RealRecordParty implements RecordParty {
 	private readonly search: SearchParty
 	/** The queries of the searches this party started: its own start, for a search from the payee's end to join. */
 	private readonly searches = new Map<string, UniQuery<Terms>>()
+	private readonly behaviour: RecordBehaviour
 
 	private constructor(
 		readonly entity: number,
@@ -152,6 +154,7 @@ class RealRecordParty implements RecordParty {
 		this.agent = { publicKey: this.agentKey, sign: (message) => Promise.resolve(ed25519.sign(message, agentSecret)) }
 		this.random = new SeededRandom(seedOf(simSecret(setup.identitySeed, `${this.name}:random`)))
 		this.log = (message, ...args) => setup.log(`entity ${this.name}: ${message}`, ...args)
+		this.behaviour = setup.behaviourOf?.(entity) ?? 'cooperative'
 		this.search = {
 			tallies: this.tallies,
 			agentOn: () => this.agent,
@@ -256,7 +259,21 @@ class RealRecordParty implements RecordParty {
 	}
 
 	resume(): Promise<LiftStep> {
-		return this.liftStep((node) => node.resume())
+		return this.liftStep((node) => wakeLifts(node, this.store))
+	}
+
+	liftsPromised(): Promise<readonly PromisedLift[]> {
+		return promisedIn(this.store, this.memberKey)
+	}
+
+	async catchUp(): Promise<LiftStep> {
+		const steps: LiftStep[] = []
+		for (const [index, tally] of this.byIndex) {
+			const lifts = await tally.read<{ TransactionCode: string }>('select TransactionCode from App.Lift')
+			for (const { TransactionCode } of lifts) steps.push(await this.takeLift(index, TransactionCode))
+		}
+		steps.push(await this.resume())
+		return mergedSteps(steps)
 	}
 
 	async outcome(transactionCode: string): Promise<string | null | undefined> {
@@ -279,6 +296,7 @@ class RealRecordParty implements RecordParty {
 				this.log(`lift ${liftRef.transactionCode}: no tally of ours joins member ${to.key}; delivery not recorded`)
 				continue
 			}
+			if (!carriesOnward(delivery, this.behaviour)) continue
 			const before = await liftRowCount(tally, liftRef.transactionCode)
 			await recordDelivery(tally, delivery)
 			if ((await liftRowCount(tally, liftRef.transactionCode)) > before) {
@@ -301,7 +319,7 @@ class RealRecordParty implements RecordParty {
 			registry: this.ruleSets.registry,
 			resolver: this.ruleSets.resolver,
 			log: this.log,
-			resource: tallyHold({ tallies: this.tallies, agentOn: () => this.agent, today: () => TODAY, expiryAfter: () => EXPIRY }),
+			resource: holdBehaving(tallyHold({ tallies: this.tallies, agentOn: () => this.agent, today: () => TODAY, expiryAfter: () => EXPIRY }), this.behaviour),
 			payload: null,
 			...(this.setup.trace ? { trace: this.setup.trace } : {}),
 			...(this.setup.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: this.setup.recoveryGiveupMs } : {}),

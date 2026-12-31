@@ -13,6 +13,7 @@ import type { ConditionsSpec } from './conditions.js'
 import type { SimEntity } from './entity.js'
 import type { QuerySpec } from './harness.js'
 import { assertNoStepErrors, buildRecordHost, logInto, type RecordHost, type RecordSearchOptions } from './record-host.js'
+import type { RecordBehaviour } from './record-behaviour.js'
 import type { RuleSetChoice, TallyVerdict } from './settlement-host.js'
 
 /** One payment's comparable shape. */
@@ -36,6 +37,7 @@ export interface RecordCrossCheckOptions {
 	readonly conditions?: ConditionsSpec
 	readonly identitySeed?: number
 	readonly search?: RecordSearchOptions
+	readonly behaviourOf?: (entity: number) => RecordBehaviour
 }
 
 const DEFAULT_TTL_MS = 600_000
@@ -53,6 +55,7 @@ export async function runRecordCrossCheck(
 		log: logInto(logs),
 		...(options.conditions ? { conditions: options.conditions } : {}),
 		...(options.search ? { search: options.search } : {}),
+		...(options.behaviourOf ? { behaviourOf: options.behaviourOf } : {}),
 	})
 	const checks: RecordPaymentCheck[] = []
 	for (const query of queries) {

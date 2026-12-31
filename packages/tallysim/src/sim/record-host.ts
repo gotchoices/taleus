@@ -17,9 +17,10 @@ import type { SearchEnds } from '../scenario.js'
 import type { LiftResult } from './consensus-harness.js'
 import { compileConditions, type ConditionsSpec } from './conditions.js'
 import type { SimEntity } from './entity.js'
-import type { QuerySpec } from './harness.js'
+import { SIM_RECOVERY_GIVEUP_MS, type QuerySpec } from './harness.js'
 import { simSecret } from './identity.js'
 import type { LiftStep, RecordParty, RecordPopulation, Recorded, SearchSpec, SearchSpread, SearchStep } from './record-entity.js'
+import { behaving, type RecordBehaviour } from './record-behaviour.js'
 import { RecordMedium, type RecordMediumOptions, type RecordMediumStats } from './record-medium.js'
 import { reconstructRoute, type LiftRoute } from './route.js'
 import {
@@ -81,6 +82,8 @@ export interface RecordHostSettings {
 	readonly medium?: RecordMediumOptions
 	/** Which ends a search starts from, and how far each party carries it. */
 	readonly search?: RecordSearchOptions
+	/** How each party behaves; every party is cooperative where absent. */
+	readonly behaviourOf?: (entity: number) => RecordBehaviour
 }
 
 /** Which ends a search starts from ({@link SearchEnds}), and how far each party carries it. */
@@ -100,11 +103,29 @@ export async function buildRecordHost(network: Network, entity: SimEntity, setti
 		now: () => medium.now(),
 		log: settings.log,
 		...(settings.trace ? { trace: settings.trace } : {}),
-		...(settings.recoveryGiveupMs !== undefined ? { recoveryGiveupMs: settings.recoveryGiveupMs } : {}),
+		// A step's node starts its recovery backoff afresh each step, so an undecided lift wakes its parties at the base
+		// interval until it gives up: the sim's give-up keeps that short, as on the message medium.
+		recoveryGiveupMs: settings.recoveryGiveupMs ?? SIM_RECOVERY_GIVEUP_MS,
 		...(settings.search?.spread ? { spread: settings.search.spread } : {}),
+		...(settings.behaviourOf ? { behaviourOf: settings.behaviourOf } : {}),
 	})
 	const sessions = new SeededRandom(seedOf(simSecret(settings.identitySeed, 'record-host:sessions')))
-	return new RecordHost(network, population, medium, sessions, settings.search?.ends ?? 'payer')
+	const behaviourOf = settings.behaviourOf ?? (() => 'cooperative')
+	const parties = new Map<number, RecordParty>()
+	const behaved: RecordPopulation = {
+		linkIdOf: (tally) => population.linkIdOf(tally),
+		verdictOf: (tally, transactionCode) => population.verdictOf(tally, transactionCode),
+		balanceOf: (tally) => population.balanceOf(tally),
+		party: (entity) => {
+			let party = parties.get(entity)
+			if (party === undefined) {
+				party = behaving(population.party(entity), behaviourOf(entity), () => medium.now())
+				parties.set(entity, party)
+			}
+			return party
+		},
+	}
+	return new RecordHost(network, behaved, medium, sessions, settings.search?.ends ?? 'payer')
 }
 
 export class RecordHost {

@@ -24,6 +24,8 @@ export interface RecordMediumOptions {
 	readonly resyncBaseMs?: number
 	/** How long after it was made a held record is still offered (ms). Default 600 000 (one code lifetime). */
 	readonly resyncHorizonMs?: number
+	/** The most steps one run to idle may take before the medium calls it a loop. Default 1 000 000. */
+	readonly maxSteps?: number
 }
 
 /** What the medium did, for a run's record. */
@@ -46,6 +48,7 @@ interface Queued {
 
 const DEFAULT_RESYNC_BASE_MS = 1_000
 const DEFAULT_RESYNC_HORIZON_MS = 600_000
+const DEFAULT_MAX_STEPS = 1_000_000
 
 export class RecordMedium {
 	readonly stats: RecordMediumStats = { arrivals: 0, lost: 0, wakes: 0, stepErrors: 0 }
@@ -54,6 +57,7 @@ export class RecordMedium {
 	private readonly queue: Queued[] = []
 	private readonly resyncBaseMs: number
 	private readonly resyncHorizonMs: number
+	private readonly maxSteps: number
 
 	constructor(
 		private readonly network: Network,
@@ -64,6 +68,7 @@ export class RecordMedium {
 	) {
 		this.resyncBaseMs = options.resyncBaseMs ?? DEFAULT_RESYNC_BASE_MS
 		this.resyncHorizonMs = options.resyncHorizonMs ?? DEFAULT_RESYNC_HORIZON_MS
+		this.maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS
 	}
 
 	now(): number {
@@ -91,9 +96,13 @@ export class RecordMedium {
 		})
 	}
 
-	/** Run every queued step in time order until none is left. */
+	/** Run every queued step in time order until none is left; a run that never comes to rest is a loop, and throws. */
 	async runUntilIdle(): Promise<void> {
+		let steps = 0
 		for (let next = this.pop(); next !== undefined; next = this.pop()) {
+			if (++steps > this.maxSteps) {
+				throw new Error(`record medium: ${this.maxSteps} steps without coming to rest at ${this.virtualNow} ms — a step is rescheduling itself`)
+			}
 			this.virtualNow = Math.max(this.virtualNow, next.at)
 			await this.runStep(next.run)
 		}

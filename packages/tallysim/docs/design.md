@@ -883,25 +883,27 @@ decision is inlined.
 The **fast** entity (`fast-entity.ts`) is the deliberately-simple stand-in, on both media. On the message medium
 it owns the discovery/consensus port construction (`consensusHooks` / `consensusPorts`, module-private, invoked only
 by its `instantiate`) and backs the store with a plain in-memory map; on the record medium it keeps one plain shared
-record per tally (`record-fast.ts`). It declares only what it honestly answers — `route-existence`, `capacity`,
-`discovery-reach`, `discovery-cost`, `consensus-commit` (cooperative sign-and-settle), `network-conditions`
-(sleeping / late / dropped-link degradation), `settlement` (lifts run through TallyNet's `SettlementNode` by
-`settlement-host.ts`; § *The settlement path*), `message-medium` and `record-medium`. It does **not** declare
-`bad-actors` (hostile resource ports), `voter-nomination` (nominated / non-default voter policy), `deadbeat` or
-`trading`.
+record per tally (`record-fast.ts`). An entity declares what it honestly answers **per medium**
+(`capabilities.message` / `capabilities.record`; a medium it does not run on is absent). On the message medium the
+fast entity declares `route-existence`, `capacity`, `discovery-reach`, `discovery-cost`, `consensus-commit`
+(cooperative sign-and-settle), `network-conditions` (sleeping / late / dropped-link degradation) and `settlement`
+(lifts run through TallyNet's `SettlementNode` by `settlement-host.ts`; § *The settlement path*) — not `bad-actors`
+(hostile resource ports), `voter-nomination` (nominated / non-default voter policy), `deadbeat` or `trading`. On the
+record medium it declares the record set (`RECORD_CAPABILITIES`): routing, capacity, reach and cost,
+`network-conditions`, and `bad-actors` and `deadbeat` as behaviour on tallies (§ *Record medium*, Bad actors).
 
 The **real** entity (`real-entity.ts`) is `taleus-core`'s own lift code over real-schema tallies, and runs on the
-record medium only (`record-real.ts`; § *Record medium*). It declares `route-existence`, `capacity`,
-`discovery-reach`, `discovery-cost`, `network-conditions` and `record-medium`, and has no message-medium population,
-so the capability gate refuses it any message-medium scenario, naming `medium`. It imports `taleus-core`, so it is
+record medium only (`record-real.ts`; § *Record medium*). It declares the same record set as the fast entity and has
+no message-medium population, so the capability gate refuses it any message-medium scenario, naming `medium`. It imports `taleus-core`, so it is
 node-only: excluded from the neutral build and the browser bundle (`tsconfig.build.json`, the `no-node-globals`
 guard), and registered through `registerRealEntity()` (`register-real.ts`, reached from a Node host through the
 `tallysim/node` subpath) rather than a static barrel import, so the neutral barrel never pulls `taleus-core` into
 the viewer.
 
-No entity declares `bad-actors`, `deadbeat`, `voter-nomination` or `trading`. The message medium's legacy voting
-engine models those behaviours, but the fast entity does not answer them, and the record medium — the real entity's
-only medium — does not model them yet; until it does, every scenario or World fault that needs one is refused.
+On the message medium no entity declares `bad-actors`, `deadbeat`, `voter-nomination` or `trading`: the legacy voting
+engine models those behaviours, but the fast entity does not answer them. On the record medium both entities answer
+`bad-actors` and `deadbeat`; no entity answers `voter-nomination` (the record medium's rule sets decide on the payee's
+vote, with no voter set to nominate) or `trading` on either medium.
 
 **Standing cross-check.** The fast entity is trusted on large networks only because it is proven to match the real
 entity on small ones. `record-cross-check.ts` runs the same payment sequence over the same network on both
@@ -1519,8 +1521,9 @@ into the per-lift `nonCooperating` exclusion (which stays `nonRelayers ∪ silen
 excluded as permanently stranded (`consensus-runner.ts` `consensusConfigFromCompiled`). The question it asks — does a
 partner who promises then goes silent ever block a payment, and is the harm contained to the tallies whose both ends
 are silent — needs an entity that settles each tally from its cooperating partner. No entity declares the `deadbeat`
-capability today (§ *The entity interface*), so a `consensus.deadbeatFraction` scenario is refused up front; it waits
-on the record medium modelling a party that takes up nothing until past the deadline.
+capability on the message medium (§ *The entity interface*), so a `consensus.deadbeatFraction` scenario is refused
+there up front; the record medium runs it as a party that takes up nothing until past the deadline (§ *Record medium*,
+Bad actors).
 
 ### Voter model
 
@@ -2058,8 +2061,11 @@ two tallies each way, a search finds 97–100 % of the routes the oracle sees an
 one-ended one does.
 
 **Settlement** is one step per arrival on a `SettlementNode` that lives for that step alone: built over the
-party's stored lift state, it does one thing (`start`, `ingest` what the tally holds of the lift, or `resume` at a
-deadline) and is disposed. What it would send to a member becomes the lift's core and facts recorded on the tally
+party's stored lift state, it does one thing (`start`, `ingest` what the tally holds of the lift, or — at a deadline —
+run each undecided lift's recovery tick, `onRecoveryTick`, which advances it and gives it up once it is long past its
+code's expiry) and is disposed. (`resume` advances but never gives a lift up, and a step's node keeps no timer to tick
+by itself, so a lift that never decides would otherwise wake its parties for ever; a fresh node also restarts the
+recovery backoff each step, so an undecided lift wakes at the base interval until the sim's give-up.) What it would send to a member becomes the lift's core and facts recorded on the tally
 the two share (carried only when something new was written); what it would time comes back as the earliest wake
 time, and the party is woken then (once per party and time). Both entities run this through
 TallyNet's `runStep`. A lift's value is set aside and settled on the tally's own record,
@@ -2134,18 +2140,27 @@ costs messages, because nothing stops it short of its depth; a searcher that wan
 would record a shallow query first and a deeper one only when that found nothing. A fresh settlement node per
 step also pushes more facts per lift than a long-lived one, which remembers what it already sent.
 
-**What does not carry over.** The experiments that measure the legacy voting engine have no record-medium
-counterpart, by design: `commit-vs-found` as checked in (legacy voting; its settlement-path variant does run),
-`late-commit-rate` (commit-push delivery timing to voters and contact points), the hostile-voter, stacked-voter,
-voter-nomination, refuser, non-relayer, silent-after-promise and deadbeat scenarios (`bad-actors`, `deadbeat`,
-`voter-nomination`; refused as legacy-only knobs), circular lifts, and the trading run (built on the persistent
-legacy lift context). With the real entity on the record medium only, those scenarios have no entity on either
-medium: they are refused until the record medium models them. On records the fault models would be re-expressed as behaviour on a tally — a party that does not
-take up what arrives, or records a refusal — which is later work. The viewer draws message-medium trace events
-(queries sent, rounds, legacy consensus records); to animate a record-medium run it would need the host to trace
-each record made (`{ tally, kind, from, to, at }`) and each step taken, a header naming each lift's route and its
-members' keys as the consensus header does, and a view that draws records arriving along tallies instead of
-rounds of messages.
+**Bad actors** (`record-behaviour.ts`). The message medium's fault models, re-expressed as what a party does with
+the records on its tallies, for both entities alike (the cross-check runs one of each, payment by payment). The
+scenario's `consensus.refuserFraction`, `nonRelayerFraction`, `silentAfterPromiseFraction` and `deadbeatFraction`
+draw the parties as on the message medium (`compileConsensusConditions`, one behaviour each, a refuser first):
+
+- a **refuser** declines to promise in another's lift (its value port refuses the proposal), so it sets nothing
+  aside and the lift does not decide where every promise is needed;
+- a **non-relayer** promises and settles its own tallies on their shared records, but never records the outcome
+  onward — it records a lift's facts on a tally only while they hold promises and nothing more — so the parties
+  before it never hear the lift decided;
+- a party **silent after promising** takes no further step in a lift once it has promised: it neither takes up what
+  arrives nor wakes;
+- a **deadbeat** is silent after promising until the lift's code has expired, then comes back and takes up everything
+  its tallies hold of every lift on them.
+
+A party that takes no step at all is a link condition (`conditions.sleepingFraction`; the World's `offline` fault):
+every tally it holds drops. The voter knobs (`voterNomination`, `wellKnownFraction`, `stackedVoters`,
+`consensusMethod`, `contactPoints`) have no record-medium counterpart and stay refused there. The measurements are
+[`experiments/record-bad-actors/`](../experiments/record-bad-actors/README.md): a refuser or a non-relayer stops a
+lift where it stands and leaves value set aside before it; a deadbeat costs only time — every lift commits, the ones
+it sat on once its code expired.
 
 ## Trading run
 

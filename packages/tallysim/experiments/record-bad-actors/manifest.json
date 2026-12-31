@@ -1,0 +1,11 @@
+{
+	"cli": "consensus",
+	"specs": [
+		"refuser",
+		"non-relayer",
+		"silent",
+		"deadbeat"
+	],
+	"combined": "record-bad-actors.jsonl",
+	"byteStable": true
+}

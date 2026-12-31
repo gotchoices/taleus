@@ -24,7 +24,7 @@ const NARROW = 'select-narrow'
 /** A synthetic entity that can only answer discovery — naming it must refuse any consensus scenario. */
 const narrowEntity: SimEntity = {
 	name: NARROW,
-	capabilities: new Set<EntityCapability>(['route-existence', 'capacity']),
+	capabilities: { message: new Set<EntityCapability>(['route-existence', 'capacity']) },
 	instantiate() {
 		throw new Error('narrow stub: instantiate() must never run (the capability gate refuses before any build)')
 	},
