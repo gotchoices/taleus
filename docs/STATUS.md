@@ -84,8 +84,10 @@ holds what two hosts must do alike, and what a simulator needs without a host (r
 settlement, standard terms in `tallynet/terms`); taleus-core holds the medium and its data (schema, agents,
 reading units, room, rates and prices, invoices, the binding). Done: `runStep`, `joiningNonce`,
 `startReverseFor`, the spread port and `tallynet/terms` moved or built in TallyNet; taleus-core on them.
-- [ ] tallysim's fast entity onto `tallynet/terms` (its capacity terms, conversion and fees), so fast and
-  real price routes alike.
+- [x] tallysim's record-medium fast entity on `tallynet/terms` (b5a5838f): same routes and commits as
+  before, fast and real identical payment by payment.
+- [ ] tallysim: fee and unit knobs for scenarios (per-entity trading variables, a unit model for networks),
+  and driving the search from both ends on the record medium.
 
 **Taleus design questions open** (developer):
 - [x] **Fees** (2026-12-30), as MyCHIPs `learn-lift.md` § Lift Costing and its figure state them, and as
