@@ -573,7 +573,7 @@ describe('a route search whose only medium is the tallies', () => {
 			carry(world, parties, b, started.recorded)
 			await world.runUntil(10_000)
 			const routes = await routesFound(parties.get(a)!, query)
-			expect(routes[0]!.members.map(m => m.address.key)).toEqual([a.liftKey, b.liftKey, c.liftKey])
+			expect(routes[0].members.map(m => m.address.key)).toEqual([a.liftKey, b.liftKey, c.liftKey])
 			const tx = await liftAlong({ world, a, routes, query })
 			for (const p of [a, b, c]) expect(await world.outcome(p, tx)).toBe('commit')
 		}, WORLD_TIMEOUT_MS)
