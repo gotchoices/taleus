@@ -13,11 +13,14 @@ Sections: [Where we stand](#where-we-stand-2026-12-11) · [ChipNet: what the mod
 
 ## Where we stand (2026-12-11)
 
-**In one paragraph.** Every design that lets several voters decide can be split by one lying voter, so the field
-is the **single-decider family**: the payee alone votes, and a cheating payee hurts only itself. What remains
+**In one paragraph.** Every design that lets several voters decide on a single vote can be split by one lying
+voter, so the field is the **single-decider family**: the payee alone votes, and a cheating payee hurts only itself. What remains
 is how a lift that has gone quiet ends, and each answer is a separate rule set with a measured price. Nothing
 here is decided; the four below are ready to try side by side, simplest first. All are safe when every party
 keeps its duties and messages arrive within a known bound; they differ in who pays when a message is late.
+(Voting in numbered ballots survives one liar of four — `BallotLiar`, complete — and a payee gated by the panel's
+certificates keeps honest parties whole within that budget, `GatedWithinBudget`; it is research, not a candidate:
+[ballot-voting-recommendation.md](ballot-voting-recommendation.md).)
 
 **The candidates.** Common base: the payee decides; a party whose give is committed answers with the commit;
 the payee's own tally settles only by its vote; a double signature licenses recovery; every chit carries its
@@ -284,7 +287,7 @@ verdict. Verdict column: *held* / *failed* / *bounded* (holds within a stated si
 
 | id | Meaning | Verdict | Evidence |
 |---|---|---|---|
-| A19/A20 | No design withstands every collusion (A19); the design aims to make bad behaviour evident, documentable, consequential, painful, and rare (A20). | held as framing | Every split the model finds is **attributable** — the splitting node holds both of the cheat's conflicting signatures (`CorrectedVoteEquiv`, `ContainN5Equiv`, argued from the trace, not checked as a property). The recovery/silence/local studies land the *consequence* on the cheat at the chit layer in every single-cheat case. |
+| A19/A20 | No design withstands every collusion (A19); the design aims to make bad behaviour evident, documentable, consequential, painful, and rare (A20). | held as framing | Every single-vote split the model finds is **attributable** — the splitting node holds both of the cheat's conflicting signatures (`CorrectedVoteEquiv`, `ContainN5Equiv`, argued from the trace, not checked as a property). Ballot voting beyond its liar budget attributes a split only in the leaderless variant (`SplitAttributableToLiarRaw`, 13.99), at the price of unbounded delay; the proposer variant keeps delay bounded and cannot attribute (13.96). The recovery/silence/local studies land the *consequence* on the cheat at the chit layer in every single-cheat case. |
 | A21 | Harm is repairable. | bounded (chit layer) | The recovery wave reverses a proven cheat's value back onto the cheat (`RecoveryVoteEquiv` and the position sweep, bounded + simulation); the independent audit's stronger test `NeverStuckShort` holds on 4–5 nodes (complete) but surfaces three repair preconditions — see **Code vs lift-model** and R27. |
 
 A20's "evident, documentable" aim — read here through **attributability** (can the cheat be pinned to its own
@@ -531,9 +534,11 @@ Silence / Local / audit) backs them — marked `[run]` where a run does, `[reaso
 | **silence, withhold-then-reveal overlift** | a payee delaying its vote past the deadline so a partner reuses freed room, then revealing commit (`scratch-SilenceOverliftWitness`, simulation) | an honest giver pushed to owe **2** where its limit `Bound` is 1 `[run]` | the giver that reused the freed capacity `[run]`; `Cap = 1` bounds it (`SilenceOverliftCap`) | the late commit proof plus the timeout chit on the same tally |
 | **local-lift L2a overlift** | the release/confirmation race (`scratch-LocalOverliftProbe`, simulation) | overlift no deeper than `BoundL + 1` `[run]` (`LocalConfirmRaceA`) | the honest party holding 2 against a limit of 1 `[run]` | release and re-assert chits on one tally; silence/refusal/outage otherwise look identical (C9) |
 
-**Containment and attributability, concretely (C5 / A20):** every split the model produces is **attributable**
-— the splitting node holds the conflicting signatures — but attribution is argued from the trace, not checked
-as a property. Containment *holds* under promise double-signing and *fails* under a single equivocating voter
+**Containment and attributability, concretely (C5 / A20):** every single-vote split the model produces is
+**attributable** — the splitting node holds the conflicting signatures — but attribution is argued from the
+trace, not checked as a property. Ballot voting splits only beyond its liar budget, and there attribution is a
+variant choice: kept by the leaderless variant (13.99) at the cost of unbounded delay, given up by the proposer
+variant (13.96) for bounded delay. Containment *holds* under promise double-signing and *fails* under a single equivocating voter
 at strict majority (C5 entry). At the chit layer, a proven cheat's loss is contained to the cheat or its
 direct partner in every single-cheat run; the only containment breaches are the **sub-majority / non-exclusive
 rules**, the **vote-equivocation-at-strict-majority split**, the **referee → nominator** transfer, and the
